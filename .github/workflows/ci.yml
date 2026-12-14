@@ -20,8 +20,8 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  HARPER_KEY: harper-xcframework-${{ hashFiles('rust/harper-bridge/Cargo.lock', 'rust/harper-bridge/src/**', 'rust/harper-bridge/Cargo.toml', 'rust/vendor/**', 'scripts/build-harper-xcframework.sh', 'Vendor/HarperBridge/*.h', 'Vendor/HarperBridge/module.modulemap') }}
+# The Harper cache key (hashFiles is only allowed inside jobs, so each cache step spells it out):
+# harper-xcframework- plus the hash of rust/harper-bridge, rust/vendor, the build script and the bridge headers.
 
 jobs:
   # Fast checks: house rules, privacy guards, licences.
@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Vendor/HarperBridge/HarperBridge.xcframework
-          key: ${{ env.HARPER_KEY }}
+          key: harper-xcframework-${{ hashFiles('rust/harper-bridge/Cargo.lock', 'rust/harper-bridge/src/**', 'rust/harper-bridge/Cargo.toml', 'rust/vendor/**', 'scripts/build-harper-xcframework.sh', 'Vendor/HarperBridge/*.h', 'Vendor/HarperBridge/module.modulemap') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: Vendor/HarperBridge/HarperBridge.xcframework
-          key: ${{ env.HARPER_KEY }}
+          key: harper-xcframework-${{ hashFiles('rust/harper-bridge/Cargo.lock', 'rust/harper-bridge/src/**', 'rust/harper-bridge/Cargo.toml', 'rust/vendor/**', 'scripts/build-harper-xcframework.sh', 'Vendor/HarperBridge/*.h', 'Vendor/HarperBridge/module.modulemap') }}
           fail-on-cache-miss: true
       - name: Tests, Mac bundle, benchmark
         run: scripts/ci.sh test mac bench
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: Vendor/HarperBridge/HarperBridge.xcframework
-          key: ${{ env.HARPER_KEY }}
+          key: harper-xcframework-${{ hashFiles('rust/harper-bridge/Cargo.lock', 'rust/harper-bridge/src/**', 'rust/harper-bridge/Cargo.toml', 'rust/vendor/**', 'scripts/build-harper-xcframework.sh', 'Vendor/HarperBridge/*.h', 'Vendor/HarperBridge/module.modulemap') }}
           fail-on-cache-miss: true
       - name: Base against branch
         run: scripts/bench-compare.sh "origin/${{ github.base_ref }}" | tee bench-compare.txt
@@ -110,7 +110,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: Vendor/HarperBridge/HarperBridge.xcframework
-          key: ${{ env.HARPER_KEY }}
+          key: harper-xcframework-${{ hashFiles('rust/harper-bridge/Cargo.lock', 'rust/harper-bridge/src/**', 'rust/harper-bridge/Cargo.toml', 'rust/vendor/**', 'scripts/build-harper-xcframework.sh', 'Vendor/HarperBridge/*.h', 'Vendor/HarperBridge/module.modulemap') }}
           fail-on-cache-miss: true
       - name: Install XcodeGen
         run: brew install xcodegen
