@@ -51,4 +51,20 @@ import SimpleCore
         let model = SettingsModel(assistant: SystemWritingAssistant(), translator: .shared)
         try await render(SettingsView(model: model), size: NSSize(width: 560, height: 760), name: "mac-settings", dark: dark)
     }
+
+    /// The suggestion card that opens on a click in another app, on a grey "page" so its edges show.
+    @Test(arguments: ["spelling", "style"])
+    func suggestionCard(kind: String) async throws {
+        let suggestion = kind == "spelling"
+            ? WritingSuggestion(kind: .correctness, title: "Possible misspelling", explanation: "“recieve” may be misspelled. Did you mean “receive”?",
+                                original: "recieve", replacement: "receive", range: NSRange(location: 0, length: 7), isSpelling: true)
+            : WritingSuggestion(kind: .clarity, title: "Wordy phrase", explanation: "Replace “in order to” with “to”.",
+                                original: "in order to", replacement: "to", range: NSRange(location: 0, length: 11))
+        let actions = SuggestionCardActions(apply: {}, ignore: {}, learn: {}, rewrite: { _ in }, close: {})
+        let view = ZStack {
+            Color(white: 0.85)
+            SuggestionCardView(suggestion: suggestion, actions: actions).padding(24)
+        }
+        try await render(view, size: NSSize(width: 360, height: 340), name: "mac-card-\(kind)", dark: true)
+    }
 }

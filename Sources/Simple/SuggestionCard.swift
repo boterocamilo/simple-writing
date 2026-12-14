@@ -11,87 +11,112 @@ struct SuggestionCardActions {
     var close: () -> Void
 }
 
-/// The card that opens when you click an underlined word in another app: the fix in the job's colour,
-/// why, and Rewrite, Ignore and Add to Dictionary. Right-click still opens the same choices as a menu.
+/// The card that opens when you click an underlined word in another app: the fix on a button in the job's
+/// colour, why, and Rewrite, Add to Dictionary and Ignore. Right-click still opens the same choices as a menu.
+/// Always drawn light (a white card), whatever the system appearance.
 struct SuggestionCardView: View {
     let suggestion: WritingSuggestion
     let actions: SuggestionCardActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                KindMark(job: suggestion.job, side: 10)
-                Text(suggestion.job.title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(action: actions.close) {
-                    Image(systemName: "xmark").font(.footnote.weight(.semibold))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Close")
-            }
-            Text(suggestion.title).font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            header
             if let replacement = suggestion.replacement {
-                // The change itself, big and on a full-width button in the job's colour, so it reads as
-                // "click here to change the word".
                 Button(action: actions.apply) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(replacement.isEmpty ? "Remove" : "Replace with")
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(replacement.isEmpty ? "Remove “\(suggestion.original)”" : replacement)
+                            .font(.title3.weight(.semibold))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 8)
+                        Text(replacement.isEmpty ? "Remove" : "Replace")
                             .font(.footnote.weight(.semibold))
-                            .opacity(0.85)
-                        if !replacement.isEmpty {
-                            Text(replacement)
-                                .font(.title3.weight(.bold))
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        } else {
-                            Text(suggestion.original).font(.title3.weight(.bold)).strikethrough().lineLimit(2)
-                        }
+                            .opacity(0.9)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(suggestion.job.swiftUIColor)
-                .controlSize(.large)
-                .help("Click to change the word in your text")
+                .buttonStyle(FixButtonStyle(color: suggestion.job.color))
+                .help("Put this into your text")
                 .accessibilityLabel(replacement.isEmpty ? "Remove “\(suggestion.original)”" : "Replace “\(suggestion.original)” with “\(replacement)”")
-                if !replacement.isEmpty {
-                    Text("Instead of “\(suggestion.original)”")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
             }
             Text(suggestion.explanation)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
-            HStack(spacing: 12) {
-                Menu("Rewrite Sentence") {
-                    ForEach(WritingTone.allCases, id: \.self) { tone in
-                        Button(tone.rawValue) { actions.rewrite(tone) }
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                Spacer()
-                if suggestion.isSpelling {
-                    Button("Add to Dictionary", action: actions.learn).buttonStyle(.borderless)
-                }
-                Button("Ignore", action: actions.ignore).buttonStyle(.borderless)
-            }
-            .font(.callout)
+            footer
         }
-        .padding(12)
-        .frame(width: 300)
+        .padding(16)
+        .frame(width: 320)
         // Always a white card with dark text, in Light and Dark mode alike (the panel is drawn in the
         // light appearance, so every semantic colour inside keeps its contrast on white).
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: SimpleRadius.card))
         .environment(\.colorScheme, .light)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            KindMark(job: suggestion.job, side: 10)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(suggestion.job.title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(suggestion.title).font(.headline)
+            }
+            Spacer(minLength: 8)
+            Button(action: actions.close) {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(Color(nsColor: .quaternaryLabelColor).opacity(0.5), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 16) {
+            Menu {
+                ForEach(WritingTone.allCases, id: \.self) { tone in
+                    Button(tone.rawValue) { actions.rewrite(tone) }
+                }
+            } label: {
+                Text("Rewrite").foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel("Rewrite the sentence")
+            Spacer(minLength: 0)
+            if suggestion.isSpelling {
+                Button("Add to Dictionary", action: actions.learn)
+            }
+            Button("Ignore", action: actions.ignore)
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+}
+
+/// The fix: a flat fill in the job's colour, darkened enough that white text passes contrast, and never
+/// greyed out (the card's panel is never the key window, which would dim a standard prominent button).
+private struct FixButtonStyle: ButtonStyle {
+    let color: NSColor
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Color(nsColor: .alternateSelectedControlTextColor))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: SimpleRadius.control)
+                    .fill(Color(nsColor: color.blended(withFraction: configuration.isPressed ? 0.5 : 0.4, of: .shadowColor) ?? color))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: SimpleRadius.control))
     }
 }
 
