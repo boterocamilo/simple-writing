@@ -49,13 +49,14 @@ struct SettingsScreen: View {
                     } label: {
                         SettingsLabel("Apple Intelligence", symbol: "sparkles", color: .systemBlue)
                     }
-                } header: {
-                    Text("Writing")
-                } footer: {
+                    // A row, not a footer: a footer is drawn grey whatever its style, which failed the
+                    // contrast audit on iPad (the same fix as the Languages note).
                     Text(AIWriter.isAvailable
                          ? "Grammar, clarity and tone checks use Apple's on-device model."
                          : "Turn on Apple Intelligence in Settings for grammar and tone checks. Spelling works without it.")
-                        .foregroundStyle(.primary)
+                        .font(.footnote)
+                } header: {
+                    Text("Writing")
                 }
 
                 Section {

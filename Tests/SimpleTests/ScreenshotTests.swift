@@ -7,13 +7,25 @@ import SimpleCore
 /// Draws the Mac window and Settings off-screen to PNGs in build/screenshots, light and dark, so the
 /// design can be reviewed without launching the app (which needs the Accessibility grant).
 /// Runs only with SIMPLE_SCREENSHOTS=1.
+/// A window the screen's height doesn't clamp (the off-screen render can be taller than the display).
+private final class TallWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["SIMPLE_SCREENSHOTS"] == "1"))
 @MainActor struct ScreenshotTests {
     static let out = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("build/screenshots")
 
     func render(_ view: some View, size: NSSize, name: String, dark: Bool) async throws {
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        let bitmap = try await capture(view, size: size, dark: dark)
+        try FileManager.default.createDirectory(at: Self.out, withIntermediateDirectories: true)
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: Self.out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+    }
+
+    /// Draws the window off-screen and returns its bitmap (title bar included, square corners, no shadow).
+    func capture(_ view: some View, size: NSSize, dark: Bool) async throws -> NSBitmapImageRep {
+        let window = TallWindow(contentViewController: NSHostingController(rootView: view))
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
         window.title = "Simple"
@@ -31,8 +43,49 @@ import SimpleCore
         let frameView = try #require(window.contentView?.superview)
         let bitmap = try #require(frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds))
         frameView.cacheDisplay(in: frameView.bounds, to: bitmap)
-        try FileManager.default.createDirectory(at: Self.out, withIntermediateDirectories: true)
-        try #require(bitmap.representation(using: .png, properties: [:])).write(to: Self.out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+        return bitmap
+    }
+
+    /// README output folder (kept out of Assets so a test run never rewrites tracked files by itself).
+    static let readmeOut = out.appendingPathComponent("readme")
+
+    func writeReadme(_ data: Data, _ name: String) throws {
+        try FileManager.default.createDirectory(at: Self.readmeOut, withIntermediateDirectories: true)
+        try data.write(to: Self.readmeOut.appendingPathComponent(name))
+    }
+
+    /// Frames a capture like a macOS window screenshot: rounded corners (10 pt), a soft drop shadow and even
+    /// transparent margins, scaled so the whole image is `width` pixels wide.
+    static func framed(_ rep: NSBitmapImageRep, width: Int, cornerPoints: CGFloat = 10, hairline: Bool = true) throws -> Data {
+        let image = try #require(rep.cgImage)
+        let outW = CGFloat(width)
+        let margin = (outW * 0.04).rounded()
+        let inner = outW - 2 * margin
+        let scale = inner / CGFloat(image.width)
+        let innerH = (CGFloat(image.height) * scale).rounded()
+        let outH = innerH + 2 * margin
+        let pixelsPerPoint = CGFloat(image.width) / rep.size.width
+        let radius = cornerPoints * pixelsPerPoint * scale
+        let ctx = try #require(CGContext(data: nil, width: Int(outW), height: Int(outH), bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.interpolationQuality = .high
+        let rect = CGRect(x: margin, y: margin, width: inner, height: innerH)
+        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        // Shadow first, cast by an opaque shape, then the image on top of it, clipped to the same shape.
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -outW * 0.006), blur: outW * 0.016, color: CGColor(gray: 0, alpha: 0.30))
+        ctx.addPath(path); ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addPath(path); ctx.clip()
+        ctx.draw(image, in: rect)
+        ctx.restoreGState()
+        if hairline {
+            ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.18)); ctx.setLineWidth(1); ctx.strokePath()
+        }
+        let out = NSBitmapImageRep(cgImage: try #require(ctx.makeImage()))
+        return try #require(out.representation(using: .png, properties: [:]))
     }
 
     @Test(arguments: [false, true])
@@ -55,7 +108,8 @@ import SimpleCore
         try await render(SettingsView(model: model), size: NSSize(width: 560, height: 760), name: "mac-settings", dark: dark)
     }
 
-    /// The suggestion card that opens on a click in another app, on a grey "page" so its edges show.
+    /// The suggestion card that opens on a click in another app, as the panel draws it: a white card on a
+    /// transparent background, then framed with its own shadow.
     @Test(arguments: ["spelling", "style"])
     func suggestionCard(kind: String) async throws {
         let suggestion = kind == "spelling"
@@ -64,11 +118,22 @@ import SimpleCore
             : WritingSuggestion(kind: .clarity, title: "Wordy phrase", explanation: "Replace “in order to” with “to”.",
                                 original: "in order to", replacement: "to", range: NSRange(location: 0, length: 11))
         let actions = SuggestionCardActions(apply: {}, ignore: {}, learn: {}, rewrite: { _ in }, close: {})
-        let view = ZStack {
-            Color(white: 0.85)
-            SuggestionCardView(suggestion: suggestion, actions: actions).padding(24)
-        }
-        try await render(view, size: NSSize(width: 360, height: 340), name: "mac-card-\(kind)", dark: true)
+        let host = NSHostingView(rootView: SuggestionCardView(suggestion: suggestion, actions: actions))
+        host.appearance = NSAppearance(named: .aqua)
+        let size = host.fittingSize
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        for _ in 0..<10 { try await Task.sleep(nanoseconds: 100_000_000) }
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        // The card's corners are rounded by its own background shape (radius 12), so clip at 12 pt.
+        try writeReadme(Self.framed(bitmap, width: 688, cornerPoints: 12, hairline: false), "simple-mac-card-\(kind).png")
     }
 
     /// The Mac App Store listing: the store edition's layout (no Everywhere) at 1280×800 points, 2560×1600 pixels (an accepted Mac App Store size).
@@ -83,13 +148,50 @@ import SimpleCore
                          size: NSSize(width: 1280, height: 800), name: "appstore-mac-\(page)", dark: false)
     }
 
-    /// README images: the window with its sidebar hidden (an off-screen render can't draw the sidebar list).
+    /// README images: the window with its sidebar hidden (an off-screen render can't draw the sidebar list),
+    /// sized so nothing is cut mid-card, then framed like a window capture.
     @Test(arguments: [("write", false), ("write", true), ("translate", false), ("translate", true)])
     func readme(page: String, dark: Bool) async throws {
         UserDefaults.standard.removeObject(forKey: "macDocument")
         let model = MacEditorModel()
         model.refresh()
-        try await render(MainView(model: model, status: AppStatus(), initial: page == "write" ? .write : .translate, sidebarHidden: true),
-                         size: NSSize(width: 1180, height: 740), name: "readme-mac-\(page)", dark: dark)
+        let write = page == "write"
+        let bitmap = try await capture(MainView(model: model, status: AppStatus(), initial: write ? .write : .translate, sidebarHidden: true),
+                                       size: NSSize(width: 1180, height: write ? 732 : 640), dark: dark)
+        try writeReadme(Self.framed(bitmap, width: write ? 1640 : 800), "simple-mac-\(page)-\(dark ? "dark" : "light").png")
+    }
+
+    /// Settings tall enough to show every section whole.
+    @Test(arguments: [false, true])
+    func readmeSettings(dark: Bool) async throws {
+        let model = SettingsModel(assistant: SystemWritingAssistant(), translator: .shared)
+        let bitmap = try await capture(SettingsView(model: model), size: NSSize(width: 560, height: 932), dark: dark)
+        try writeReadme(Self.framed(bitmap, width: 600), "simple-mac-settings-\(dark ? "dark" : "light").png")
+    }
+
+    /// iPhone screens (set SIMPLE_IPHONE_SHOTS to the folder holding the simulator PNGs): the device's rounded
+    /// screen corners (about 55 pt at 3x) on a transparent background, with a hairline edge.
+    @Test(arguments: [("write", "F9FB181E-F6DA-497E-8DFF-3AD161B7C89E"), ("translate", "A5D60AD4-4FD3-4B30-B457-E0BB96AC3B7C"), ("settings", "3D774B36-8D58-4166-8DB5-F405D4313FC7")])
+    func readmePhone(page: String, file: String) throws {
+        let dir = try #require(ProcessInfo.processInfo.environment["SIMPLE_IPHONE_SHOTS"])
+        let source = try #require(NSImage(contentsOf: URL(fileURLWithPath: dir).appendingPathComponent("\(file).png")))
+        let rep = try #require(source.representations.first as? NSBitmapImageRep)
+        let src = try #require(rep.cgImage)
+        let outW = 500
+        let scale = CGFloat(outW) / CGFloat(src.width)
+        let outH = Int((CGFloat(src.height) * scale).rounded())
+        let ctx = try #require(CGContext(data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.interpolationQuality = .high
+        let radius = 55 * 3 * scale
+        let rect = CGRect(x: 0, y: 0, width: outW, height: outH)
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)); ctx.clip()
+        ctx.draw(src, in: rect)
+        ctx.restoreGState()
+        ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.18)); ctx.setLineWidth(1); ctx.strokePath()
+        let out = NSBitmapImageRep(cgImage: try #require(ctx.makeImage()))
+        try writeReadme(try #require(out.representation(using: .png, properties: [:])), "simple-ios-\(page).png")
     }
 }
