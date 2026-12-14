@@ -20,7 +20,10 @@ import SimpleCore
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setContentSize(size)
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        window.orderFrontRegardless()
+        // An active app's key window draws the sidebar selection normally (inactive, it comes out black).
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         for _ in 0..<30 {   // let SwiftUI lay out and the async checks land
             try await Task.sleep(nanoseconds: 100_000_000)
@@ -66,5 +69,17 @@ import SimpleCore
             SuggestionCardView(suggestion: suggestion, actions: actions).padding(24)
         }
         try await render(view, size: NSSize(width: 360, height: 340), name: "mac-card-\(kind)", dark: true)
+    }
+
+    /// The Mac App Store listing: the store edition's layout (no Everywhere) at 1280×800 points, 2560×1600 pixels (an accepted Mac App Store size).
+    @Test(arguments: ["write", "translate"])
+    func appStore(page: String) async throws {
+        AppEdition.storeLayout = true
+        defer { AppEdition.storeLayout = false }
+        UserDefaults.standard.removeObject(forKey: "macDocument")
+        let model = MacEditorModel()
+        model.refresh()
+        try await render(MainView(model: model, status: AppStatus(), initial: page == "write" ? .write : .translate, sidebarHidden: true),
+                         size: NSSize(width: 1280, height: 800), name: "appstore-mac-\(page)", dark: false)
     }
 }

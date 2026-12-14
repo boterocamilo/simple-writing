@@ -24,14 +24,19 @@ struct MainView: View {
     let status: AppStatus
     @State private var selection: SidebarItem?
 
-    init(model: MacEditorModel, status: AppStatus, initial: SidebarItem = .write) {
+    @State private var columns: NavigationSplitViewVisibility
+
+    /// `sidebarHidden` starts with the sidebar closed, as View › Toggle Sidebar leaves it (the screenshot test
+    /// uses it: an off-screen render can't draw the sidebar list).
+    init(model: MacEditorModel, status: AppStatus, initial: SidebarItem = .write, sidebarHidden: Bool = false) {
+        _columns = State(initialValue: sidebarHidden ? .detailOnly : .automatic)
         self.model = model
         self.status = status
         _selection = State(initialValue: initial)
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             Sidebar(selection: $selection, model: model, status: status)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } detail: {
@@ -64,6 +69,7 @@ private struct Sidebar: View {
                 .tag(SidebarItem.translate)
             }
             #if !SIMPLE_APP_STORE
+            if !AppEdition.storeLayout {
             Section("Everywhere") {
                 Toggle(isOn: Binding(get: { status.everywhereOn }, set: { _ in status.toggleEverywhere() })) {
                     Label { Text("Other Apps") } icon: {
@@ -78,6 +84,7 @@ private struct Sidebar: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
             }
             #endif
         }
@@ -679,4 +686,14 @@ struct MacTranslationSteps: View {
             Text(title).font(.headline)
         }
     }
+}
+
+/// Which edition's layout to draw. The Mac App Store edition (built with SIMPLE_APP_STORE) has no
+/// everywhere mode; the screenshot test sets `storeLayout` to draw that layout from the full build.
+enum AppEdition {
+    #if SIMPLE_APP_STORE
+    static let storeLayout = true
+    #else
+    nonisolated(unsafe) static var storeLayout = false
+    #endif
 }
