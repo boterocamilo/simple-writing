@@ -27,8 +27,8 @@ for translation.
 | | |
 | --- | --- |
 | **Mac, full version** | Download `Simple-mac.zip` from the [latest release](https://github.com/boterocamilo/simple-writing/releases/latest). It is signed and notarized by Apple. Move Simple to Applications, open it, and allow it under System Settings › Privacy & Security › Accessibility so it can check text in other apps and your browser. |
-| **Mac App Store** | *Simple Writing*, coming soon. The App Store requires a sandbox, which rules out checking text in other apps, so the store edition has Write and Translate only. Everywhere mode is in the full version above. |
-| **iPhone and iPad** | *Simple Writing* on the App Store, coming soon. Until then, [build it from source](#build-from-source). |
+| **Mac App Store** | *Simple Writing for Mac*, in App Review. The App Store requires a sandbox, which rules out checking text in other apps, so the store edition has Write and Translate only. Everywhere mode is in the full version above. |
+| **iPhone and iPad** | *Simple Writing* on the App Store, in App Review. Until it is out, [build it from source](#build-from-source). |
 
 Requires macOS 14 or iOS 26. The Apple Intelligence features need a device that supports them.
 
