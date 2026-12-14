@@ -82,4 +82,14 @@ import SimpleCore
         try await render(MainView(model: model, status: AppStatus(), initial: page == "write" ? .write : .translate, sidebarHidden: true),
                          size: NSSize(width: 1280, height: 800), name: "appstore-mac-\(page)", dark: false)
     }
+
+    /// README images: the window with its sidebar hidden (an off-screen render can't draw the sidebar list).
+    @Test(arguments: [("write", false), ("write", true), ("translate", false), ("translate", true)])
+    func readme(page: String, dark: Bool) async throws {
+        UserDefaults.standard.removeObject(forKey: "macDocument")
+        let model = MacEditorModel()
+        model.refresh()
+        try await render(MainView(model: model, status: AppStatus(), initial: page == "write" ? .write : .translate, sidebarHidden: true),
+                         size: NSSize(width: 1180, height: 740), name: "readme-mac-\(page)", dark: dark)
+    }
 }

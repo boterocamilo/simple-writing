@@ -15,7 +15,7 @@ No account, no telemetry, and your text never leaves your device.</p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c93400" alt="MIT license"></a>
 </p>
 
-<p align="center"><img src="Assets/readme/simple-mac-write-light.png" width="820" alt="Simple on the Mac: a sidebar with Write and Translate, a document with coloured underlines, and suggestion cards with a writing score on the right"></p>
+<p align="center"><img src="Assets/readme/simple-mac-write-light.png" width="820" alt="Simple on the Mac: a document with coloured underlines, and suggestion cards with a writing score on the right"></p>
 
 Simple is a fork of [Nogrammerly](https://github.com/gaurabh-pei/nogrammerly) (MIT), rebuilt around
 [Harper](https://github.com/Automattic/harper) for English, the system spell checkers and Apple
@@ -40,9 +40,10 @@ for translation and a **teal half-disc** for privacy.
 
 ### On the Mac
 
-- **Checks writing in other apps.** In Mail, Notes, Slack and most other apps, Simple underlines
-  issues as you type. Click the round button by the field, or right-click an underline, to fix it,
-  rewrite the text, or translate it. Every change is a preview first, and ⌘Z still works.
+- **Checks writing in other apps and your browser.** In Mail, Notes, Slack, Safari, Chrome and
+  most other apps, Simple underlines issues as you type: a wave for spelling, a line for grammar,
+  dots for style. Click an underlined word for a card with the fix, or use the round button by the
+  field to rewrite or translate the text. Rewrites are a preview first, and ⌘Z still works.
 - **In your language.** Each text field gets its own language, detected from whole words.
   English goes through Harper. Other languages use macOS's dictionary in that language. The
   field's menu shows the language and lets you choose another.
@@ -52,6 +53,8 @@ for translation and a **teal half-disc** for privacy.
 - **Fast.** Harper runs inside the app, so a keystroke in a 1,000-character field is checked in
   about 13 ms (debug build, M3).
 - **Light, dark or automatic**, from Settings.
+
+<p align="center"><img src="Assets/readme/simple-mac-card.png" width="344" alt="The suggestion card that opens when you click an underlined word in another app: a red Spelling label, the fix 'receive' on a red Replace button, the reason, and Rewrite, Add to Dictionary and Ignore"></p>
 
 <p align="center"><img src="Assets/readme/simple-mac-translate-dark.png" width="400" alt="Translate in dark mode: a language bar with a swap button above two panes"> <img src="Assets/readme/simple-mac-settings-light.png" width="300" alt="Settings: Appearance, General, Everywhere, Apple Intelligence and Translation, with coloured icons"></p>
 
@@ -65,6 +68,8 @@ for translation and a **teal half-disc** for privacy.
   manner of Apple's Translate, with the language bar, swap and recent directions; and
   **Settings**, with Light, Dark or Automatic, your languages, and keyboard setup.
 - **Translate from any app.** Select text, choose **Share › Simple**, and copy the translation.
+
+<p align="center"><img src="Assets/readme/simple-ios-write.png" width="250" alt="Simple on iPhone: the Write tab with Spanish text, a green style suggestion card with Accept and Ignore, and the Write, Translate and Settings tabs"> <img src="Assets/readme/simple-ios-translate.png" width="250" alt="The Translate tab: a language bar with Detect Language, a swap button and English, above a text box"> <img src="Assets/readme/simple-ios-settings.png" width="250" alt="Settings: Automatic, Light and Dark previews, Translation and Writing sections"></p>
 
 ### Checks
 
