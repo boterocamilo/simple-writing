@@ -49,18 +49,41 @@ struct LanguageBar: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: SimpleRadius.sheet))
     }
 
+    @ViewBuilder
     private func languageMenu(title: String, label: String, @ViewBuilder content: () -> some View) -> some View {
-        Menu(content: content) {
-            HStack(spacing: 4) {
-                Text(title).font(.headline).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).accessibilityHidden(true)
+        if typeSize.isAccessibilitySize {
+            // At accessibility sizes the name is ordinary text, free to wrap (iOS holds a menu's label to a
+            // fixed height, which clipped "Detect Language"), with a Change menu below it. VoiceOver hears the
+            // language as the menu's value, so the text itself is not read twice.
+            VStack(spacing: 4) {
+                Text(title).font(.headline)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+                Menu(content: content) {
+                    HStack(spacing: 4) {
+                        Text("Change").font(.headline)
+                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .accessibilityLabel(label)
+                .accessibilityValue(title)
             }
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(.rect)
+        } else {
+            Menu(content: content) {
+                HStack(spacing: 4) {
+                    Text(title).font(.headline).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                }
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(.rect)
+            }
+            .accessibilityLabel(label)
+            .accessibilityValue(title)
         }
-        .accessibilityLabel(label)
-        .accessibilityValue(title)
     }
 
     /// Recent languages first, then every language by name.

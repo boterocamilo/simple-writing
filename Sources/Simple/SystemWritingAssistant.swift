@@ -27,6 +27,10 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     /// (AX read + check + bounds + overlay). Notification delivery and the display frame come on top.
     private(set) var recentLatencies: [Double] = []
     private static let log = Logger(subsystem: "app.simplewrite.mac", category: "latency")
+    /// Each step of putting a suggestion into another app, so a fix that doesn't land can be diagnosed with
+    /// `log show --predicate 'subsystem == "app.simplewrite.mac" AND category == "replace"' --last 10m`.
+    /// Only lengths, offsets and the app's bundle ID are logged, never the text.
+    private static let replaceLog = Logger(subsystem: "app.simplewrite.mac", category: "replace")
     private var eventTap: CFMachPort?
     /// Left clicks are only watched (listen-only), so a busy main thread can never hold up the user's clicks.
     private var clickTap: CFMachPort?
@@ -1024,7 +1028,13 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     }
 
     private func apply(_ suggestion: WritingSuggestion) {
-        guard let element, let replacement = suggestion.replacement else { return }
+        let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
+        guard let element, let replacement = suggestion.replacement else {
+            Self.replaceLog.notice("apply: no field (\(self.element == nil ? "none focused" : "no replacement", privacy: .public)) in \(app, privacy: .public)")
+            report("Click into the text again, then choose the suggestion.")
+            return
+        }
+        Self.replaceLog.notice("apply: range \(suggestion.range.location, privacy: .public)+\(suggestion.range.length, privacy: .public) in \(app, privacy: .public)")
         replaceText(in: element, range: suggestion.range, expected: suggestion.original, with: replacement)
     }
 
@@ -1125,14 +1135,17 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     private func replaceText(in element: AXUIElement, range: NSRange, expected: String, with replacement: String) {
         guard let current = fieldText(of: element), NSMaxRange(range) <= (current as NSString).length,
               (current as NSString).substring(with: range) == expected else {
+            Self.replaceLog.notice("replace: the text at the range no longer matches; skipped")
             report("The text changed, so that suggestion was skipped.")
             return
         }
         guard select(range, expected: expected, in: element) else {
-            report("This app does not allow Simple to edit its text. Use Copy Suggestion instead.")
+            report("This app did not let Simple select the word. Use Copy Suggestion instead.")
             return
         }
-        if AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef) != .success {
+        let set = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef)
+        Self.replaceLog.notice("replace: AXSelectedText set -> \(set.rawValue, privacy: .public)")
+        if set != .success {
             paste(replacement)
             return
         }
@@ -1158,6 +1171,7 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
             }
             let since = unchanged ? (sameSince ?? checks) : nil
             if unchanged, let since, checks - since >= 3 {
+                Self.replaceLog.notice("verify: no change after the write; pasting")
                 guard self.stillFocused(element), self.select(range, expected: expected, in: element) else {
                     self.report("The app did not take the change. Use Copy Suggestion instead.")
                     return
@@ -1314,20 +1328,27 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
             return selectedRange(of: element) == range
         }
         var cfRange = CFRange(location: range.location, length: range.length)
-        guard let rangeValue = AXValueCreate(.cfRange, &cfRange),
-              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, rangeValue) == .success else { return false }
+        guard let rangeValue = AXValueCreate(.cfRange, &cfRange) else { return false }
+        let set = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, rangeValue)
+        guard set == .success else {
+            Self.replaceLog.notice("select: AXSelectedTextRange set failed \(set.rawValue, privacy: .public)")
+            return false
+        }
         // Read the selection back: in a web editor an offset that is off by a few would otherwise replace the wrong
-        // words. Some editors move the selection a moment later, so look up to three times.
-        for attempt in 0..<3 {
-            if attempt > 0 { usleep(30_000) }
+        // words. Electron and web editors move the selection a moment later, so keep looking for up to ~0.3 s.
+        var last: NSRange?
+        for attempt in 0..<8 {
+            if attempt > 0 { usleep(40_000) }
             // The place decides (the same word may occur twice); the text is the fallback where the place can't be read.
             if let actual = selectedRange(of: element) {
+                last = actual
                 if actual == range { return true }
             } else if let selected = attribute(kAXSelectedTextAttribute, of: element) as? String, !selected.isEmpty,
                       selected.utf16.elementsEqual(expected.utf16) {
                 return true
             }
         }
+        Self.replaceLog.notice("select: read back \(last.map { "\($0.location)+\($0.length)" } ?? "nothing", privacy: .public), wanted \(range.location, privacy: .public)+\(range.length, privacy: .public)")
         return false
     }
 

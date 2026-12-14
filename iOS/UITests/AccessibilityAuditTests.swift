@@ -117,9 +117,29 @@ final class AccessibilityAuditTests: XCTestCase {
             if issue.auditType == .contrast, let element = issue.element, Self.isPartlyCovered(element, in: app) {
                 return true
             }
+            // - "Potentially inaccessible text" with no element, when labelled text really is passing under the
+            //   floating tab bar: the audit reads the blurred text through the glass from the screenshot, but
+            //   the hit test at that point finds the tab bar, so it can't match the text to its element.
+            //   The same blurred text can also be reported as a contrast failure with no element.
+            if issue.element == nil,
+               issue.compactDescription.localizedCaseInsensitiveContains("inaccessible text") || issue.auditType == .contrast,
+               Self.labelledTextUnderTabBar(in: app) {
+                return true
+            }
             let element = issue.element.map { "\($0.elementType) “\($0.label)”" } ?? "screen"
-            XCTFail("[\(screen), \(variant)] \(issue.compactDescription): \(element). \(issue.detailedDescription)")
+            XCTFail("[\(screen), \(variant)] \(issue.compactDescription) (audit type \(issue.auditType.rawValue)): \(element). \(issue.detailedDescription)")
             return true   // reported here, so the audit itself does not fail twice
+        }
+    }
+
+    /// Whether a labelled static text overlaps the tab bar right now (content scrolling under it).
+    @MainActor
+    private static func labelledTextUnderTabBar(in app: XCUIApplication) -> Bool {
+        let tabBar = app.tabBars.firstMatch
+        guard tabBar.exists else { return false }
+        let bar = tabBar.frame
+        return app.staticTexts.allElementsBoundByIndex.contains { text in
+            !text.label.isEmpty && text.frame.intersects(bar) && !bar.contains(text.frame)
         }
     }
 

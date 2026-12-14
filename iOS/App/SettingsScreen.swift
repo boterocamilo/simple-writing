@@ -45,6 +45,7 @@ struct SettingsScreen: View {
                     }
                     LabeledContent {
                         Text(AIWriter.isAvailable ? "On" : "Off")
+                            .foregroundStyle(.primary)   // secondary grey is just under the contrast minimum here
                     } label: {
                         SettingsLabel("Apple Intelligence", symbol: "sparkles", color: .systemBlue)
                     }
@@ -119,6 +120,7 @@ struct AppearancePicker: View {
                 Button { selection = option } label: {
                     VStack(spacing: 8) {
                         preview(option)
+                            .accessibilityHidden(true)   // a picture of a screen; the button says which look it is
                             .frame(maxWidth: .infinity)
                             .aspectRatio(0.62, contentMode: .fit)
                             .overlay {
@@ -164,9 +166,8 @@ private struct MiniScreen: View {
         let background = dark ? Color(uiColor: UIColor(white: 0.11, alpha: 1)) : Color(uiColor: UIColor(white: 0.97, alpha: 1))
         let line = dark ? Color(uiColor: UIColor(white: 0.32, alpha: 1)) : Color(uiColor: UIColor(white: 0.82, alpha: 1))
         VStack(alignment: .leading, spacing: 4) {
-            Capsule().fill(line).frame(width: 28, height: 4)
-            Capsule().fill(line).frame(height: 4)
-            Capsule().fill(line).frame(width: 20, height: 4)
+            // A plain block, not lines: lines read as unlabelled text to the accessibility audit.
+            Capsule().fill(line).frame(height: 16)
             Spacer(minLength: 4)
             HStack(spacing: 4) {
                 Circle().fill(Color(uiColor: .systemRed)).frame(width: 8, height: 8)

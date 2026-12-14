@@ -96,9 +96,12 @@ struct TranslateScreen: View {
 
     private var inputCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(shownFrom.map(TranslationFlow.name) ?? "Detect Language")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(Color(uiColor: .simpleAccentText))
+            // The language bar just above already names it; at accessibility sizes the space goes to the text.
+            if !typeSize.isAccessibilitySize {
+                Text(shownFrom.map(TranslationFlow.name) ?? "Detect Language")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .simpleAccentText))
+            }
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
                     Text("Enter text").font(.title3).foregroundStyle(.secondary)
@@ -131,10 +134,14 @@ struct TranslateScreen: View {
                 .buttonStyle(.bordered).tint(.primary)
         }
         Spacer(minLength: 0)
-        Button("Translate") { translate() }
-            .buttonStyle(.borderedProminent)
-            .tint(Color(uiColor: .simpleAccent))
-            .disabled(!text.contains(where: \.isLetter) || flow?.isWorking == true)
+        // Shown only when it can act: a disabled filled button is too faint to read (and the audit says so).
+        if flow?.isWorking == true {
+            ProgressView().accessibilityLabel("Translating")
+        } else if text.contains(where: \.isLetter) {
+            Button("Translate") { translate() }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(uiColor: .simpleAccent))
+        }
     }
 
     // MARK: Result

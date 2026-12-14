@@ -34,19 +34,36 @@ struct SuggestionCardView: View {
             }
             Text(suggestion.title).font(.headline)
             if let replacement = suggestion.replacement {
+                // The change itself, big and on a full-width button in the job's colour, so it reads as
+                // "click here to change the word".
                 Button(action: actions.apply) {
-                    HStack(spacing: 8) {
-                        Text(suggestion.original).strikethrough().opacity(0.75)
-                        Image(systemName: "arrow.right").accessibilityHidden(true)
-                        Text(replacement.isEmpty ? "Remove" : replacement).fontWeight(.semibold)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(replacement.isEmpty ? "Remove" : "Replace with")
+                            .font(.footnote.weight(.semibold))
+                            .opacity(0.85)
+                        if !replacement.isEmpty {
+                            Text(replacement)
+                                .font(.title3.weight(.bold))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        } else {
+                            Text(suggestion.original).font(.title3.weight(.bold)).strikethrough().lineLimit(2)
+                        }
                     }
-                    .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(suggestion.job.swiftUIColor)
                 .controlSize(.large)
+                .help("Click to change the word in your text")
                 .accessibilityLabel(replacement.isEmpty ? "Remove “\(suggestion.original)”" : "Replace “\(suggestion.original)” with “\(replacement)”")
+                if !replacement.isEmpty {
+                    Text("Instead of “\(suggestion.original)”")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Text(suggestion.explanation)
                 .font(.callout)
@@ -71,7 +88,10 @@ struct SuggestionCardView: View {
         }
         .padding(12)
         .frame(width: 300)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: SimpleRadius.card))
+        // Always a white card with dark text, in Light and Dark mode alike (the panel is drawn in the
+        // light appearance, so every semantic colour inside keeps its contrast on white).
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: SimpleRadius.card))
+        .environment(\.colorScheme, .light)
     }
 }
 
@@ -97,6 +117,7 @@ final class SuggestionCardPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = true
         level = .popUpMenu
+        appearance = NSAppearance(named: .aqua)   // always the white card, also in Dark mode
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         becomesKeyOnlyIfNeeded = true
         isReleasedWhenClosed = false
@@ -109,6 +130,7 @@ final class SuggestionCardPanel: NSPanel {
     func show(_ suggestion: WritingSuggestion, near word: NSRect, actions: SuggestionCardActions) {
         suggestionKey = Self.key(for: suggestion)
         let host = FirstMouseHostingView(rootView: SuggestionCardView(suggestion: suggestion, actions: actions))
+        host.appearance = NSAppearance(named: .aqua)
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
         contentView = host

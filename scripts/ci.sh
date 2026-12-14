@@ -70,9 +70,18 @@ stage_audit() {
   [[ -n "${AUDIT_DESTINATION:-}" ]] || { echo "set AUDIT_DESTINATION, e.g. 'id=<device udid>' or 'platform=iOS Simulator,name=iPhone 17'"; return 1; }
   (cd iOS && xcodegen) || return 1
   rm -rf build/audit.xcresult
+  # On a device the App Group needs the team's explicit profiles (iOS/README.md); a simulator signs as before.
+  local signing=()
+  if [[ "$AUDIT_DESTINATION" != *Simulator* ]] && ls "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision >/dev/null 2>&1 \
+     && grep -l "Simple iOS Development" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision >/dev/null 2>&1; then
+    signing=(SIMPLE_SIGN_STYLE=Manual SIMPLE_PROFILE_APP="Simple iOS Development" SIMPLE_PROFILE_SHARE="Simple Share Development"
+             SIMPLE_PROFILE_KEYBOARD="Simple Keyboard Development")
+  else
+    signing=(-allowProvisioningUpdates)
+  fi
   xcodebuild -project iOS/Simple.xcodeproj -scheme SimpleiOS -configuration Debug -destination "$AUDIT_DESTINATION" \
-    -derivedDataPath "$ROOT/build/ci-audit" -allowProvisioningUpdates -resultBundlePath build/audit.xcresult \
-    -only-testing:SimpleUITests/AccessibilityAuditTests test
+    -derivedDataPath "$ROOT/build/ci-audit" -resultBundlePath build/audit.xcresult \
+    -only-testing:SimpleUITests/AccessibilityAuditTests "${signing[@]}" test
 }
 
 stage_bench() {
