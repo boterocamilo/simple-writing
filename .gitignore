@@ -34,3 +34,6 @@ rust/harper-bridge/target/
 
 # Research notes that are not about Simple's code stay local
 docs/research/brick-style-ip/
+
+# SwiftPM build output of the Mac App Store edition (script/build_appstore_mac.sh)
+.build-appstore/

@@ -1,5 +1,7 @@
 import AppKit
+#if !SIMPLE_APP_STORE
 import ApplicationServices
+#endif
 import Observation
 import SwiftUI
 import SimpleCore
@@ -15,13 +17,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         set { model.openLicences = newValue }
     }
 
+    #if SIMPLE_APP_STORE
+    init(translator: SimpleTranslator? = nil) {
+        model = SettingsModel(translator: translator ?? .shared)
+        super.init(window: nil)
+        configure()
+    }
+    #else
     init(assistant: SystemWritingAssistant, translator: SimpleTranslator? = nil) {
         model = SettingsModel(assistant: assistant, translator: translator ?? .shared)
+        super.init(window: nil)
+        configure()
+    }
+    #endif
+
+    private func configure() {
         let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
         window.title = "Simple Settings"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
-        super.init(window: window)
+        self.window = window
         window.delegate = self
         window.center()
     }
@@ -45,38 +60,45 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 final class SettingsModel {
     var launchAtLogin = LaunchAtLogin.isEnabled
     var hideFromDock = AppPreferences().hideFromDock
+    #if !SIMPLE_APP_STORE
     var everywhereOn = false
     var waitingForAccessibility = false
     var accessibilityAllowed = AXIsProcessTrusted()
+    #endif
     var installed: [(pair: String, bytes: Int64)] = []
     var message: String?
     @ObservationIgnored var openLicences: (() -> Void)?
 
-    @ObservationIgnored private let assistant: SystemWritingAssistant
     @ObservationIgnored let translator: SimpleTranslator
+
+    #if SIMPLE_APP_STORE
+    init(translator: SimpleTranslator) {
+        self.translator = translator
+        refresh()
+    }
+    #else
+    @ObservationIgnored private let assistant: SystemWritingAssistant
 
     init(assistant: SystemWritingAssistant, translator: SimpleTranslator) {
         self.assistant = assistant
         self.translator = translator
         refresh()
     }
+    #endif
 
     func refresh() {
         launchAtLogin = LaunchAtLogin.isEnabled
         hideFromDock = AppPreferences().hideFromDock
+        #if !SIMPLE_APP_STORE
         everywhereOn = assistant.isRunning || assistant.isWaitingForAccessibility
         waitingForAccessibility = assistant.isWaitingForAccessibility
         accessibilityAllowed = AXIsProcessTrusted()
+        #endif
         installed = translator.installed()
     }
 
     func toggleLaunchAtLogin() {
         message = LaunchAtLogin.toggle()
-        refresh()
-    }
-
-    func toggleEverywhere() {
-        assistant.toggleEverywhereMode()
         refresh()
     }
 
@@ -86,9 +108,16 @@ final class SettingsModel {
         refresh()
     }
 
+    #if !SIMPLE_APP_STORE
+    func toggleEverywhere() {
+        assistant.toggleEverywhereMode()
+        refresh()
+    }
+
     func openAccessibilitySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(url) }
     }
+    #endif
 
     func openAppleIntelligenceSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") { NSWorkspace.shared.open(url) }
@@ -122,12 +151,15 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { model.launchAtLogin }, set: { _ in model.toggleLaunchAtLogin() })) {
                     SettingsRowLabel("Open at Login", symbol: "power", color: .systemGray)
                 }
+                #if !SIMPLE_APP_STORE
                 Toggle(isOn: Binding(get: { model.hideFromDock }, set: { model.setHideFromDock($0) })) {
                     SettingsRowLabel("Never Show in the Dock", symbol: "dock.rectangle", color: .systemGray)
                     Text("Simple leaves the Dock when you close its windows and stays in the menu bar. Turn this on to keep it out of the Dock even while a window is open.")
                 }
+                #endif
             }
 
+            #if !SIMPLE_APP_STORE
             Section("Everywhere") {
                 Toggle(isOn: Binding(get: { model.everywhereOn }, set: { _ in model.toggleEverywhere() })) {
                     SettingsRowLabel("Check in Other Apps", symbol: "rectangle.on.rectangle", color: .systemBlue)
@@ -146,6 +178,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            #endif
 
             Section("Apple Intelligence") {
                 LabeledContent {

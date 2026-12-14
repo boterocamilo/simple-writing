@@ -1,3 +1,4 @@
+#if !SIMPLE_APP_STORE
 import AppKit
 import SwiftUI
 import SimpleCore
@@ -1579,3 +1580,4 @@ private final class UnderlineView: NSView {
         }
     }
 }
+#endif

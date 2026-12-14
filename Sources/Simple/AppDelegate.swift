@@ -2,7 +2,9 @@ import AppKit
 import SwiftUI
 import SimpleCore
 import SimpleTranslate
+#if !SIMPLE_APP_STORE
 import ApplicationServices
+#endif
 
 @main
 @MainActor
@@ -11,8 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let model = MacEditorModel()
     private let status = AppStatus()
     private var licences: LicencesWindowController?
+    #if !SIMPLE_APP_STORE
     private let systemAssistant = SystemWritingAssistant()
     private lazy var setup = SetupWindowController(assistant: systemAssistant)
+    #endif
     private var settings: SettingsWindowController?
     private var appliedAppearance: AppAppearance?
 
@@ -25,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(AppPreferences().activationPolicy(windowOpen: true))
+        #if !SIMPLE_APP_STORE
         // Simple lives in the menu bar: the Dock icon comes and goes with its windows.
         for name in [NSWindow.willCloseNotification, NSWindow.didBecomeKeyNotification, NSWindow.didMiniaturizeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -35,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NotificationCenter.default.addObserver(forName: AppPreferences.dockPresenceDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateDockPresence() }
         }
+        #endif
         applyAppearance()
         // Settings changes the look through the same defaults key.
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -48,23 +54,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         // Whatever was checked with the Apple fallback while Harper started gets checked again by Harper.
         NotificationCenter.default.addObserver(forName: HarperEngine.didBecomeReady, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.refresh(); self?.systemAssistant.refreshAnalysis() }
+            MainActor.assumeIsolated { self?.model.refresh()
+                #if !SIMPLE_APP_STORE
+                self?.systemAssistant.refreshAnalysis()
+                #endif
+            }
         }
         // A slow pass finished in the background: re-check only the field still showing that text.
         NotificationCenter.default.addObserver(forName: HarperEngine.didCatchUp, object: nil, queue: .main) { [weak self] note in
             guard let text = note.userInfo?[HarperEngine.caughtUpTextKey] as? String else { return }
             MainActor.assumeIsolated {
                 self?.model.refresh(ifShowing: text)
+                #if !SIMPLE_APP_STORE
                 self?.systemAssistant.refreshAnalysis(ifShowing: text)
+                #endif
             }
         }
 
+        #if !SIMPLE_APP_STORE
         status.toggleEverywhere = { [weak self] in self?.systemAssistant.toggleEverywhereMode() }
+        #endif
         status.openSettings = { [weak self] in self?.showSettings() }
         window = makeWindow()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
+        #if !SIMPLE_APP_STORE
         systemAssistant.onStateChange = { [weak self] message in
             guard let self else { return }
             self.status.everywhereMessage = message
@@ -80,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             DispatchQueue.main.async { [weak self] in self?.showSetup() }
         }
         status.everywhereOn = systemAssistant.isRunning || systemAssistant.isWaitingForAccessibility
+        #endif
         // Right after login the spell server may not be up yet; NSSpellChecker then raises an Objective-C
         // exception that AppKit swallows, skipping the rest of this method. Analyse the document last,
         // on a later run-loop pass, so it can never stop everywhere mode from starting.
@@ -115,7 +131,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.saveNow()
+        #if !SIMPLE_APP_STORE
         systemAssistant.releaseEnhancedUserInterface()
+        #endif
         SimpleTranslator.shared.shutdown()
         Harper.shared?.stop(timeout: 1)
     }
@@ -126,7 +144,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// Closing the last window leaves Simple running in the menu bar.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    /// The store edition has no menu bar item, so closing its last window quits (the document is saved on quit).
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        #if SIMPLE_APP_STORE
+        true
+        #else
+        false
+        #endif
+    }
 
     private func showWindow() {
         bringForward(window)
@@ -154,13 +179,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func newDocument() { model.newDocument() }
 
+    #if !SIMPLE_APP_STORE
     @objc private func showSetup() { setup.present() }
+    #endif
 
     @objc private func showSettings() {
-        let controller = settings ?? SettingsWindowController(assistant: systemAssistant)
+        let controller = settings ?? makeSettingsController()
         controller.onOpenLicences = { [weak self] in self?.showLicences() }
         settings = controller
         controller.present()
+    }
+
+    private func makeSettingsController() -> SettingsWindowController {
+        #if SIMPLE_APP_STORE
+        SettingsWindowController()
+        #else
+        SettingsWindowController(assistant: systemAssistant)
+        #endif
     }
 
     @objc private func toggleLaunchAtLogin() { if let message = LaunchAtLogin.toggle() { model.notice = message } }
@@ -185,10 +220,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.target = target
             return item
         }
-        submenu("Simple", [
+        var appItems = [
             item("About Simple", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
-            item("Settings…", #selector(showSettings), ",", target: self),
-            item("Setup Guide…", #selector(showSetup), target: self),
+            item("Settings…", #selector(showSettings), ",", target: self)
+        ]
+        #if !SIMPLE_APP_STORE
+        appItems.append(item("Setup Guide…", #selector(showSetup), target: self))
+        #endif
+        appItems += [
             item("Launch at Login", #selector(toggleLaunchAtLogin), target: self),
             item("Open-Source Licences", #selector(showLicences), target: self),
             .separator(),
@@ -196,7 +235,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             .separator(),
             item("Quit Simple", #selector(NSApplication.terminate(_:)), "q")
-        ])
+        ]
+        submenu("Simple", appItems)
         submenu("File", [
             item("New Document", #selector(newDocument), "n", target: self)
         ])
@@ -217,7 +257,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
             item("Show Simple", #selector(showMainWindow), "0", target: self)
         ])
+        #if !SIMPLE_APP_STORE
         submenu("Help", [item("Simple Setup Guide", #selector(showSetup), "?", target: self)])
+        #endif
         return main
     }
 

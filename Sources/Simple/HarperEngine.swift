@@ -40,12 +40,16 @@ final class HarperEngine: @unchecked Sendable {
 
     /// `HARPER_LS_PATH` (development override), then the copy bundled at Contents/Helpers/harper-ls.
     static func resolveExecutable(environment: [String: String], bundle: Bundle = .main) -> URL? {
+        #if SIMPLE_APP_STORE
+        return nil   // The sandboxed store edition spawns no helper processes; Harper runs in process.
+        #else
         let fm = FileManager.default
         if let path = environment["HARPER_LS_PATH"], !path.isEmpty {
             return fm.isExecutableFile(atPath: path) ? URL(fileURLWithPath: path) : nil
         }
         let helper = bundle.bundleURL.appendingPathComponent("Contents/Helpers/harper-ls")
         return fm.isExecutableFile(atPath: helper.path) ? helper : nil
+        #endif
     }
 
     // MARK: Status

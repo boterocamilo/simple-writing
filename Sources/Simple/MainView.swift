@@ -63,6 +63,7 @@ private struct Sidebar: View {
                 }
                 .tag(SidebarItem.translate)
             }
+            #if !SIMPLE_APP_STORE
             Section("Everywhere") {
                 Toggle(isOn: Binding(get: { status.everywhereOn }, set: { _ in status.toggleEverywhere() })) {
                     Label { Text("Other Apps") } icon: {
@@ -78,6 +79,7 @@ private struct Sidebar: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            #endif
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {

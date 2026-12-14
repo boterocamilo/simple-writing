@@ -1,3 +1,4 @@
+#if !SIMPLE_APP_STORE
 import AppKit
 import ApplicationServices
 import Observation
@@ -251,3 +252,4 @@ private struct HowItWorksRow<Mark: View>: View {
         .accessibilityElement(children: .combine)
     }
 }
+#endif

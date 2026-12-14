@@ -18,6 +18,10 @@ struct AppPreferences {
 
     /// In the Dock only while one of Simple's windows is open (and never, if the user chose so).
     func activationPolicy(windowOpen: Bool) -> NSApplication.ActivationPolicy {
-        hideFromDock || !windowOpen ? .accessory : .regular
+        #if SIMPLE_APP_STORE
+        return .regular   // The App Store edition is an ordinary Dock app.
+        #else
+        return hideFromDock || !windowOpen ? .accessory : .regular
+        #endif
     }
 }
