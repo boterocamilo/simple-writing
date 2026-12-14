@@ -43,7 +43,7 @@ func makeBackground(output1x: String, output2x: String) {
 
             let indigo = NSColor(calibratedRed: 0.31, green: 0.27, blue: 0.90, alpha: 1)
             let center = NSMutableParagraphStyle(); center.alignment = .center
-            NSAttributedString(string: "Install Nogrammerly", attributes: [.font: NSFont.systemFont(ofSize: 24, weight: .bold), .foregroundColor: NSColor(calibratedWhite: 0.12, alpha: 1), .paragraphStyle: center])
+            NSAttributedString(string: "Install Simple", attributes: [.font: NSFont.systemFont(ofSize: 24, weight: .bold), .foregroundColor: NSColor(calibratedWhite: 0.12, alpha: 1), .paragraphStyle: center])
                 .draw(in: NSRect(x: 0, y: height - 62, width: width, height: 32))
             NSAttributedString(string: "Drag the app onto the Applications folder", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor(calibratedWhite: 0.35, alpha: 1), .paragraphStyle: center])
                 .draw(in: NSRect(x: 0, y: height - 88, width: width, height: 20))
@@ -57,8 +57,8 @@ func makeBackground(output1x: String, output2x: String) {
             indigo.setStroke(); arrow.stroke()
 
             let steps = [
-                "1   Drag Nogrammerly into Applications (choose Replace if asked)",
-                "2   Eject this disk, then open Nogrammerly from Applications",
+                "1   Drag Simple into Applications (choose Replace if asked)",
+                "2   Eject this disk, then open Simple from Applications",
                 "3   Follow the Setup window: allow Accessibility in System Settings",
             ]
             let left = NSMutableParagraphStyle(); left.lineSpacing = 6

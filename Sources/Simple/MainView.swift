@@ -1,0 +1,680 @@
+import AppKit
+import Observation
+import SwiftUI
+import SimpleCore
+import SimpleTranslate
+
+/// What the window shows about the rest of the app: Everywhere mode and how to switch it.
+@MainActor @Observable
+final class AppStatus {
+    var everywhereOn = false
+    var everywhereMessage = ""
+    @ObservationIgnored var toggleEverywhere: () -> Void = {}
+    @ObservationIgnored var openSettings: () -> Void = {}
+}
+
+enum SidebarItem: String, Hashable, CaseIterable {
+    case write, translate
+}
+
+/// Simple's window in the manner of Apple's own Mac apps: a sidebar (Write, Translate), the
+/// document in the middle, and the suggestions in an inspector on the right.
+struct MainView: View {
+    @Bindable var model: MacEditorModel
+    let status: AppStatus
+    @State private var selection: SidebarItem?
+
+    init(model: MacEditorModel, status: AppStatus, initial: SidebarItem = .write) {
+        self.model = model
+        self.status = status
+        _selection = State(initialValue: initial)
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            Sidebar(selection: $selection, model: model, status: status)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
+        } detail: {
+            switch selection ?? .write {
+            case .write: WriteView(model: model)
+            case .translate: MacTranslateView()
+            }
+        }
+        .frame(minWidth: 860, minHeight: 560)
+    }
+}
+
+// MARK: - Sidebar
+
+private struct Sidebar: View {
+    @Binding var selection: SidebarItem?
+    let model: MacEditorModel
+    let status: AppStatus
+
+    var body: some View {
+        List(selection: $selection) {
+            Section {
+                Label { Text("Write") } icon: {
+                    Image(systemName: "square.and.pencil").foregroundStyle(Color(nsColor: .simpleAccentText)).accessibilityHidden(true)
+                }
+                .tag(SidebarItem.write)
+                Label { Text("Translate") } icon: {
+                    Image(systemName: "character.bubble").foregroundStyle(Color(nsColor: .systemYellow)).accessibilityHidden(true)
+                }
+                .tag(SidebarItem.translate)
+            }
+            Section("Everywhere") {
+                Toggle(isOn: Binding(get: { status.everywhereOn }, set: { _ in status.toggleEverywhere() })) {
+                    Label { Text("Other Apps") } icon: {
+                        Image(systemName: "rectangle.on.rectangle").foregroundStyle(Color(nsColor: .systemBlue)).accessibilityHidden(true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                if !status.everywhereMessage.isEmpty {
+                    Text(status.everywhereMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label { Text(model.checkerStatus).fixedSize(horizontal: false, vertical: true) } icon: {
+                    PrivacyMark()
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Button("Settings…", systemImage: "gearshape") { status.openSettings() }
+                    .buttonStyle(.borderless)
+                    .font(.callout)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+        }
+    }
+}
+
+// MARK: - Write
+
+private struct WriteView: View {
+    @Bindable var model: MacEditorModel
+    @State private var showsInspector = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let notice = model.notice {
+                NoticeBar(text: notice) { model.notice = nil }
+            } else if let languageNotice = model.languageNotice {
+                NoticeBar(text: languageNotice, close: nil)
+            }
+            EditorTextView(text: $model.text, selection: $model.selection, suggestions: model.suggestions)
+        }
+        .navigationTitle("Document")
+        .navigationSubtitle("\(model.analysis.words) words")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                languageMenu
+                Button { model.startTranslation() } label: {
+                    Label("Translate", systemImage: "character.bubble")
+                }
+                .help("Translate the selection, or the whole document, on this Mac")
+                Menu {
+                    ForEach(WritingTone.allCases, id: \.self) { tone in
+                        Button(tone.rawValue) { model.startRewrite(tone) }
+                    }
+                } label: {
+                    if model.rewritingTone != nil {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Rewrite", systemImage: "sparkles")
+                    }
+                }
+                .help("Rewrite the document in another tone")
+                Button { showsInspector.toggle() } label: {
+                    Label("Suggestions", systemImage: "sidebar.trailing")
+                }
+                .help(showsInspector ? "Hide suggestions" : "Show suggestions")
+            }
+            ToolbarItem(placement: .navigation) {
+                Button { model.newDocument() } label: { Label("New Document", systemImage: "square.and.pencil") }
+                    .help("Start an empty document")
+            }
+        }
+        .inspector(isPresented: $showsInspector) {
+            SuggestionsInspector(model: model)
+                .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
+        }
+        .sheet(item: $model.rewrite) { rewrite in
+            RewriteSheet(rewrite: rewrite, accept: { model.accept(rewrite) }, dismiss: { model.rewrite = nil })
+        }
+        .sheet(item: $model.translation) { translation in
+            TranslateSheet(translation: translation,
+                           replace: { model.acceptTranslation($0, for: translation) },
+                           dismiss: { translation.flow.cancel(); model.translation = nil })
+        }
+    }
+
+    /// Language ▾: the document's language, the others it can be checked in, Detect Automatically.
+    private var languageMenu: some View {
+        let _ = model.languageRevision
+        let language = model.language
+        return Menu {
+            ForEach(language.choices, id: \.self) { code in
+                Button { model.chooseLanguage(code) } label: {
+                    if code == language.current {
+                        Label(LanguageHysteresis.displayName(of: code) ?? code, systemImage: "checkmark")
+                    } else {
+                        Text(LanguageHysteresis.displayName(of: code) ?? code)
+                    }
+                }
+            }
+            if language.isPinned {
+                Divider()
+                Button("Detect Automatically") { model.chooseLanguage(nil) }
+            }
+        } label: {
+            Label(language.label, systemImage: "globe")
+                .labelStyle(.titleAndIcon)
+        }
+        .help("The language Simple checks this document in")
+    }
+}
+
+/// A slim yellow-tinted bar for one message, with a close button.
+private struct NoticeBar: View {
+    let text: String
+    /// nil: the bar stays until its cause goes away (a language this Mac can't check).
+    let close: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle").accessibilityHidden(true)
+            Text(text).font(.callout)
+            Spacer()
+            if let close {
+                Button(action: close) { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Dismiss")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color(nsColor: .systemYellow).opacity(0.18))
+    }
+}
+
+// MARK: - Suggestions inspector
+
+private struct SuggestionsInspector: View {
+    let model: MacEditorModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ScoreCard(analysis: model.analysis, count: model.suggestions.count,
+                          language: { _ = model.languageRevision; return model.language.label }())
+                if model.suggestions.isEmpty {
+                    VStack(spacing: 8) {
+                        KindShapes()
+                        Text(model.text.contains(where: \.isLetter) ? "Looks good" : "Start writing").font(.headline)
+                        Text(model.text.contains(where: \.isLetter) ? "No suggestions for this document." : "Suggestions appear here as you type.")
+                            .font(.callout)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 24)
+                } else {
+                    ForEach(model.suggestions, id: \.id) { suggestion in
+                        MacSuggestionCard(suggestion: suggestion,
+                                          apply: { model.apply(suggestion) },
+                                          ignore: { model.ignore(suggestion) })
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+}
+
+private struct ScoreCard: View {
+    let analysis: WritingAnalysis
+    let count: Int
+    let language: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Gauge(value: Double(analysis.readability), in: 0...100) {
+                Text("Score")
+            } currentValueLabel: {
+                Text("\(analysis.readability)").font(.title3.weight(.semibold))
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+            .tint(scoreColor)
+            .accessibilityLabel("Writing score \(analysis.readability) out of 100")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Writing score").font(.headline)
+                Text("\(count == 1 ? "1 suggestion" : "\(count) suggestions") · \(analysis.tone)").font(.callout)
+                Text(language).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: SimpleRadius.card))
+    }
+
+    private var scoreColor: Color {
+        analysis.readability >= 80 ? Color(nsColor: .systemGreen) : analysis.readability >= 60 ? Color(nsColor: .systemOrange) : Color(nsColor: .systemRed)
+    }
+}
+
+/// One suggestion: its job's shape and name, the change, why, and Accept / Ignore.
+private struct MacSuggestionCard: View {
+    let suggestion: WritingSuggestion
+    let apply: () -> Void
+    let ignore: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                KindMark(job: Job(suggestion))
+                Text(Job(suggestion).title).font(.headline)
+            }
+            if let replacement = suggestion.replacement {
+                (Text(suggestion.original).strikethrough() + Text("  →  ") + Text(replacement.isEmpty ? "(remove)" : replacement).bold())
+                    .font(.body)
+            } else {
+                Text(suggestion.title).font(.body.weight(.semibold))
+            }
+            Text(suggestion.explanation).font(.callout)
+            HStack(spacing: 8) {
+                if suggestion.replacement != nil {
+                    Button("Accept", action: apply)
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(nsColor: .simpleAccent))
+                }
+                Button("Ignore", action: ignore)
+            }
+            .controlSize(.regular)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: SimpleRadius.card))
+    }
+}
+
+typealias Job = WritingSuggestion.Job
+
+extension WritingSuggestion.Job {
+    init(_ suggestion: WritingSuggestion) { self = suggestion.job }
+    var title: String { rawValue }
+    var swiftUIColor: Color { Color(nsColor: color) }
+}
+
+/// Red circle, blue square or green triangle.
+struct KindMark: View {
+    let job: Job
+    var side: CGFloat = 12
+
+    var body: some View {
+        Group {
+            switch job {
+            case .spelling: Circle().fill(job.swiftUIColor)
+            case .grammar: Rectangle().fill(job.swiftUIColor)
+            case .style: TriangleShape().fill(job.swiftUIColor)
+            }
+        }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The three shapes side by side: Simple's mark.
+struct KindShapes: View {
+    var side: CGFloat = 16
+
+    var body: some View {
+        HStack(spacing: 8) {
+            KindMark(job: .spelling, side: side)
+            KindMark(job: .grammar, side: side)
+            KindMark(job: .style, side: side)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct TriangleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Privacy's teal half-disc.
+struct PrivacyMark: View {
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: 0.5)
+            .fill(Color(nsColor: .systemTeal))
+            .rotationEffect(.degrees(180))
+            .frame(width: 10, height: 10)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Translation's two overlapping yellow circles.
+struct TranslationMarkView: View {
+    var side: CGFloat = 14
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Circle().fill(Color(nsColor: .systemYellow).opacity(0.65)).frame(width: side, height: side)
+            Circle().fill(Color(nsColor: .systemYellow)).frame(width: side, height: side).offset(x: side / 2)
+        }
+        .frame(width: side * 1.5, height: side, alignment: .leading)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Editor
+
+/// The document editor: an NSTextView with each suggestion underlined in its job's colour.
+struct EditorTextView: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var selection: NSRange
+    let suggestions: [WritingSuggestion]
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        view.delegate = context.coordinator
+        view.font = .preferredFont(forTextStyle: .title3)
+        view.isRichText = false
+        view.allowsUndo = true
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isContinuousSpellCheckingEnabled = false   // Simple checks; the system's dots would double up
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.drawsBackground = false
+        view.textContainerInset = NSSize(width: 24, height: 24)
+        view.setAccessibilityLabel("Document")
+        view.string = text
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let view = scroll.documentView as? NSTextView else { return }
+        if view.string != text {
+            Self.replaceChanged(in: view, with: text)
+        }
+        guard let layout = view.layoutManager, !view.hasMarkedText() else { return }
+        let all = NSRange(location: 0, length: (view.string as NSString).length)
+        layout.removeTemporaryAttribute(.underlineStyle, forCharacterRange: all)
+        layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: all)
+        for suggestion in suggestions where NSMaxRange(suggestion.range) <= all.length {
+            let job = Job(suggestion)
+            let color: NSColor = switch job {
+            case .spelling: .systemRed
+            case .grammar: .systemBlue
+            case .style: .systemGreen
+            }
+            layout.addTemporaryAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: color],
+                                          forCharacterRange: suggestion.range)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    /// Applies a change made outside the view (Accept, Replace, New Document) as an edit of just the
+    /// part that differs, through the text view's own editing: it can be undone, and the caret
+    /// stays where it was (moved along if the edit was before it). Setting `string` would lose both.
+    static func replaceChanged(in view: NSTextView, with new: String) {
+        let old = view.string as NSString, updated = new as NSString
+        var prefix = 0
+        let shortest = min(old.length, updated.length)
+        while prefix < shortest, old.character(at: prefix) == updated.character(at: prefix) { prefix += 1 }
+        var suffix = 0
+        while suffix < shortest - prefix,
+              old.character(at: old.length - 1 - suffix) == updated.character(at: updated.length - 1 - suffix) { suffix += 1 }
+        let range = NSRange(location: prefix, length: old.length - prefix - suffix)
+        let replacement = updated.substring(with: NSRange(location: prefix, length: updated.length - prefix - suffix))
+        guard view.shouldChangeText(in: range, replacementString: replacement) else {
+            view.string = new
+            return
+        }
+        view.replaceCharacters(in: range, with: replacement)
+        view.didChangeText()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: EditorTextView
+        init(parent: EditorTextView) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            parent.text = view.string
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            parent.selection = view.selectedRange()
+        }
+    }
+}
+
+// MARK: - Sheets
+
+private struct RewriteSheet: View {
+    let rewrite: MacEditorModel.Rewrite
+    let accept: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles").foregroundStyle(Color(nsColor: .simpleAccentText)).accessibilityHidden(true)
+                Text("\(rewrite.tone.rawValue) Rewrite").font(.title3.weight(.semibold))
+            }
+            ScrollView {
+                Text(rewrite.rewritten).font(.body).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 120, maxHeight: 320)
+            HStack {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(rewrite.rewritten, forType: .string)
+                }
+                Spacer()
+                Button("Cancel", role: .cancel, action: dismiss).keyboardShortcut(.cancelAction)
+                Button("Replace", action: accept)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .simpleAccent))
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+    }
+}
+
+/// The document's translation, with the language bar and Replace.
+private struct TranslateSheet: View {
+    let translation: MacEditorModel.Translation
+    let replace: (String) -> Void
+    let dismiss: () -> Void
+
+    private var flow: TranslationFlow { translation.flow }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            MacLanguageBar(from: flow.source, to: flow.target,
+                           fromChoices: flow.sourceChoices, toChoices: flow.targetChoices,
+                           recent: SimpleTranslator.shared.recentPairs.flatMap { [$0.from, $0.to] },
+                           onFrom: { if let code = $0 { flow.setSource(code) } },
+                           onTo: { flow.setTarget($0) },
+                           onSwap: { flow.swapLanguages() })
+                .disabled(flow.isWorking)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    MacTranslationSteps(flow: flow)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 140, maxHeight: 360)
+            HStack {
+                if case .result(let text) = flow.step {
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                }
+                Spacer()
+                Button("Cancel", role: .cancel, action: dismiss).keyboardShortcut(.cancelAction)
+                primaryButton
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .task { if flow.step == .idle { flow.start() } }
+    }
+
+    @ViewBuilder private var primaryButton: some View {
+        switch flow.step {
+        case .consent:
+            Button("Download") { flow.download() }
+                .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(Color(nsColor: .simpleAccent))
+        case .result(let text):
+            Button("Replace") { replace(text) }
+                .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(Color(nsColor: .simpleAccent))
+        case .failed:
+            Button("Try Again") { flow.start() }
+                .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(Color(nsColor: .simpleAccent))
+        default:
+            EmptyView()
+        }
+    }
+}
+
+// MARK: - Translation pieces
+
+/// From [Spanish ⌄]  ⇄  [English ⌄], with the recent languages first in each menu.
+struct MacLanguageBar: View {
+    let from: String?
+    let to: String
+    var fromChoices: [String]
+    var toChoices: [String]
+    var allowsDetect = false
+    var recent: [String] = []
+    let onFrom: (String?) -> Void
+    let onTo: (String) -> Void
+    let onSwap: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            menu(title: from.map(TranslationFlow.name) ?? "Detect Language", label: "Translate from") {
+                if allowsDetect {
+                    Button("Detect Language") { onFrom(nil) }
+                    Divider()
+                }
+                items(fromChoices, current: from) { onFrom($0) }
+            }
+            Button(action: onSwap) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 32, height: 32)
+                    .background(Color(nsColor: .quaternaryLabelColor).opacity(0.5), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color(nsColor: .simpleAccentText))
+            .disabled(from == nil)
+            .accessibilityLabel("Swap languages")
+            .help("Swap languages")
+            menu(title: TranslationFlow.name(to), label: "Translate into") {
+                items(toChoices, current: to) { onTo($0) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func menu(title: String, label: String, @ViewBuilder content: () -> some View) -> some View {
+        Menu(content: content) {
+            Text(title).font(.headline)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel(label)
+        .accessibilityValue(title)
+    }
+
+    @ViewBuilder
+    private func items(_ choices: [String], current: String?, choose: @escaping (String) -> Void) -> some View {
+        let recentHere = recent.filter { choices.contains($0) }
+        if !recentHere.isEmpty {
+            Section("Recent") {
+                ForEach(recentHere, id: \.self) { code in item(code, current: current, choose: choose) }
+            }
+        }
+        Section("All Languages") {
+            ForEach(choices, id: \.self) { code in item(code, current: current, choose: choose) }
+        }
+    }
+
+    private func item(_ code: String, current: String?, choose: @escaping (String) -> Void) -> some View {
+        Button { choose(code) } label: {
+            if code == current { Label(TranslationFlow.name(code), systemImage: "checkmark") } else { Text(TranslationFlow.name(code)) }
+        }
+    }
+}
+
+/// A translation's step: the question before a download, progress, text arriving, the result, a failure.
+struct MacTranslationSteps: View {
+    let flow: TranslationFlow
+
+    var body: some View {
+        switch flow.step {
+        case .idle:
+            ProgressView().frame(maxWidth: .infinity)
+        case .chooseLanguage(let note):
+            Text(note).font(.callout)
+        case .consent(let pairs):
+            header(TranslationFlow.consentTitle(pairs))
+            Text(flow.consentText(pairs)).font(.callout)
+        case .downloading(let progress):
+            header("Downloading \(flow.direction)…")
+            ProgressView(value: progress)
+                .tint(Color(nsColor: .simpleAccent))
+                .accessibilityLabel("Download progress")
+        case .translating(let partial):
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Translating into \(TranslationFlow.name(flow.target))…").font(.headline)
+            }
+            Text(partial).font(.title3).foregroundStyle(.secondary)
+                .accessibilityLabel("Translation so far")
+                .accessibilityValue(partial)
+        case .result(let translated):
+            Text(translated).font(.title3).textSelection(.enabled)
+                .accessibilityLabel("Translation")
+                .accessibilityValue(translated)
+        case .failed(let message):
+            header("Translation")
+            Text(message).font(.callout)
+        }
+    }
+
+    private func header(_ title: String) -> some View {
+        HStack(spacing: 8) {
+            TranslationMarkView()
+            Text(title).font(.headline)
+        }
+    }
+}

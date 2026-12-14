@@ -1,0 +1,28 @@
+[package]
+name = "harper-bridge"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "C ABI over harper-core for the Simple keyboard and apps"
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+# harper-core 3.4.0 is not on crates.io (latest there is 3.2.0), so rust/vendor holds the 3.4.0 sources
+# (see rust/vendor/README.md). Pinned: the bridge uses harper-core internals that change between releases. Full default features
+# (thesaurus, context-ranking, concurrent), as measured in docs/benchmarks/spikes/S1.md.
+harper-core = { path = "../vendor/harper-core", version = "=3.4.0" }
+
+[features]
+default = ["capi"]
+capi = []
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = false
+panic = "unwind"

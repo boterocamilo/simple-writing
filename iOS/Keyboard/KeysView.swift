@@ -84,6 +84,7 @@ final class KeysView: UIView {
         delete.addTarget(self, action: #selector(deleteUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         let sides = [modifier.widthAnchor.constraint(equalTo: reference.widthAnchor, multiplier: 1.4), delete.widthAnchor.constraint(equalTo: modifier.widthAnchor)]
         shiftKey = page == .letters ? modifier : nil
+        describeShift()
         rows.addArrangedSubview(row([modifier, spacer()] + bottom + [spacer(), delete], equalSpacers: true))
 
         let pageKey = functionKey(title: page == .letters ? "123" : "ABC") { [weak self] in
@@ -151,6 +152,14 @@ final class KeysView: UIView {
             button.configuration?.attributedTitle = AttributedString(shown(character), attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 23)]))
         }
         shiftKey?.configuration?.image = UIImage(systemName: shiftImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
+        describeShift()
+    }
+
+    /// VoiceOver hears the Shift state, not just the drawing: Shift, Shift on, Caps Lock. Also
+    /// called after the keys are rebuilt (a page switch), which recreates the Shift key.
+    private func describeShift() {
+        shiftKey?.accessibilityLabel = shift == .locked ? "Caps Lock" : "Shift"
+        shiftKey?.accessibilityTraits = shift == .off ? .button : [.button, .selected]
     }
 
     private func functionKey(title: String, action: @escaping () -> Void) -> UIButton {

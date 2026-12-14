@@ -1,59 +1,80 @@
 # Generate the Xcode project with:  cd iOS && xcodegen
-name: Nogrammerly
+name: Simple
 options:
-  bundleIdPrefix: com.nogrammerly
+  bundleIdPrefix: app.simplewrite
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
 packages:
-  Nogrammerly:
+  Simple:
     path: ..
 settings:
   base:
     MARKETING_VERSION: "1.5.3"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "6.0"
-    # Set your Apple team here (or in Xcode → Signing & Capabilities) to run on a real iPhone.
-    DEVELOPMENT_TEAM: ""
+    # Apple team used for signing on a real iPhone (override in Xcode → Signing & Capabilities).
+    DEVELOPMENT_TEAM: 5C8PP9LUM2
     CODE_SIGN_STYLE: Automatic
+    PRODUCT_NAME: $(TARGET_NAME)
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
 targets:
-  # Not "Nogrammerly": that name is taken by the Mac app's scheme in the shared Swift package.
-  NogrammerlyiOS:
+  # Not "Simple": that name is taken by the Mac app's scheme in the shared Swift package.
+  SimpleiOS:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared]
     dependencies:
-      - package: Nogrammerly
-        product: NogrammerlyCore
-      - target: NogrammerlyKeyboard
+      - package: Simple
+        product: SimpleCore
+      # Translation (Bergamot, WebKit). The app and the share extension only; never the keyboard.
+      - package: Simple
+        product: SimpleTranslate
+      - target: SimpleKeyboard
+      - target: SimpleShare
+    # App Group: translation models and the target language are shared with the share extension.
+    # Xcode registers it on the team when building with -allowProvisioningUpdates and the App Store
+    # Connect key (see iOS/README.md). Without the entitlement each target keeps its own models.
+    entitlements:
+      path: App/SimpleiOS.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.simplewrite]
     info:
       path: App/Info.plist
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: Nogrammerly
+        CFBundleDisplayName: Simple
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.nogrammerly.ios
+        PRODUCT_BUNDLE_IDENTIFIER: app.simplewrite.ios
+        # Empty under automatic signing; scripts/ios-device.sh signs manually with the team's profiles.
+        PROVISIONING_PROFILE_SPECIFIER: $(SIMPLE_PROFILE_APP)
+        CODE_SIGN_STYLE: $(SIMPLE_SIGN_STYLE:default=Automatic)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
-  NogrammerlyKeyboard:
+  SimpleKeyboard:
     type: app-extension
     platform: iOS
     sources: [Keyboard]
     dependencies:
-      - package: Nogrammerly
-        product: NogrammerlyCore
+      - package: Simple
+        product: SimpleCore
+      # Needs Vendor/HarperBridge/HarperBridge.xcframework: run scripts/build-harper-xcframework.sh first.
+      - package: Simple
+        product: HarperKit
     info:
       path: Keyboard/Info.plist
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: Nogrammerly
+        CFBundleDisplayName: Simple Keyboard
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
@@ -65,23 +86,58 @@ targets:
             RequestsOpenAccess: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.nogrammerly.ios.keyboard
+        PRODUCT_BUNDLE_IDENTIFIER: app.simplewrite.ios.keyboard
+        # Empty under automatic signing; scripts/ios-device.sh signs manually with the team's profiles.
+        PROVISIONING_PROFILE_SPECIFIER: $(SIMPLE_PROFILE_KEYBOARD)
+        CODE_SIGN_STYLE: $(SIMPLE_SIGN_STYLE:default=Automatic)
         TARGETED_DEVICE_FAMILY: "1,2"
-  NogrammerlyUITests:
+  SimpleShare:
+    type: app-extension
+    platform: iOS
+    sources: [Share, Shared]
+    dependencies:
+      - package: Simple
+        product: SimpleCore
+      - package: Simple
+        product: SimpleTranslate
+    entitlements:
+      path: Share/SimpleShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.simplewrite]
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: Simple
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.simplewrite.ios.share
+        # Empty under automatic signing; scripts/ios-device.sh signs manually with the team's profiles.
+        PROVISIONING_PROFILE_SPECIFIER: $(SIMPLE_PROFILE_SHARE)
+        CODE_SIGN_STYLE: $(SIMPLE_SIGN_STYLE:default=Automatic)
+        TARGETED_DEVICE_FAMILY: "1,2"
+  SimpleUITests:
     type: bundle.ui-testing
     platform: iOS
     sources: [UITests]
     dependencies:
-      - target: NogrammerlyiOS
+      - target: SimpleiOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.nogrammerly.ios.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: app.simplewrite.ios.uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: NogrammerlyiOS
+        TEST_TARGET_NAME: SimpleiOS
 schemes:
-  NogrammerlyiOS:
+  SimpleiOS:
     build:
       targets:
-        NogrammerlyiOS: all
+        SimpleiOS: all
     test:
-      targets: [NogrammerlyUITests]
+      targets: [SimpleUITests]

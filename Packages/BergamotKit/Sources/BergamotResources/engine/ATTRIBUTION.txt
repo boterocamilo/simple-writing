@@ -1,0 +1,18 @@
+Bergamot translation engine (WASM) and its worker bindings.
+
+Source: @browsermt/bergamot-translator v0.4.9 (npm), https://github.com/browsermt/bergamot-translator
+Files: bergamot-translator-worker.wasm, bergamot-translator-worker.js, translator-worker.js, engine.html
+Licence: Mozilla Public License 2.0 (MPL-2.0), full text in LICENSE-MPL-2.0.txt in this folder.
+The WASM and its glue script are bundled unmodified. translator-worker.js and engine.html
+are copied unchanged from The Browser (BrowserCore/Resources/Extensions/bergamot, commit b86a0cd).
+Compiled into the WASM: Marian-NMT, intgemm, yaml-cpp, spdlog, phf, cnpy, ONNX.js (MIT); fmt,
+Pathie, Darts-clone (BSD-2-Clause); CLI11, half_float, protobuf-lite, PCRE2 (BSD-3-Clause);
+SentencePiece, ssplit-cpp, Abseil (Apache-2.0); Eigen (MPL-2.0). Their notices are in
+BergamotLicenses/NOTICES.txt.
+
+Translation models are downloaded on demand from Mozilla's Firefox Remote Settings
+collection "translations-models" (https://github.com/mozilla/firefox-translations-models),
+also MPL-2.0, (c) Mozilla and contributors. No model ships inside the app.
+
+Keep every file in this folder MPL-2.0 and keep its source available. Do not put
+other code here.

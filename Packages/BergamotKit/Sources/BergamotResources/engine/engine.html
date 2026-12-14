@@ -1,0 +1,144 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>bergamot-engine</title></head>
+<body>
+<!--
+  Offscreen Bergamot translation engine host. Loaded by BergamotEngineHost into a
+  hidden WKWebView under the custom scheme `bergamot-asset://engine/`. It spins up
+  the bergamot-translator WASM worker and exposes `window.__bergamot` for Swift to
+  drive via `callAsyncJavaScript`. Model bytes are fetched (same-origin) from the
+  custom scheme, which BergamotAssetSchemeHandler serves off disk.
+-->
+<script>
+(function () {
+  "use strict";
+
+  function nativeLog(msg) {
+    try { window.webkit.messageHandlers.bergamotLog.postMessage(String(msg)); } catch (e) {}
+  }
+  window.addEventListener("error", function (e) {
+    nativeLog("js-error: " + (e.message || "") + " @ " + (e.filename || "") + ":" + (e.lineno || 0));
+  });
+  window.addEventListener("unhandledrejection", function (e) {
+    nativeLog("js-reject: " + ((e.reason && e.reason.message) || String(e.reason || "")));
+  });
+
+  var worker = null;
+  var ready = null;              // Promise, resolves once the worker initialized
+  var seq = 0;
+  var pending = new Map();       // id -> {resolve, reject}
+  var loaded = new Set();        // loaded "<from><to>" pair keys
+  var loadOrder = [];            // LRU order of loaded pairs
+  var MAX_RESIDENT = 3;          // cap resident models to bound RAM
+
+  function bootWorker() {
+    worker = new Worker("translator-worker.js");
+    worker.addEventListener("message", function (e) {
+      var d = e.data || {};
+      var p = pending.get(d.id);
+      if (!p) return;
+      pending.delete(d.id);
+      if (d.error) p.reject(new Error((d.error && d.error.message) || "worker error"));
+      else p.resolve(d.result);
+    });
+    worker.addEventListener("error", function (e) {
+      var msg = "worker error: " + (e.message || e.filename || "unknown");
+      nativeLog(msg);
+      pending.forEach(function (p) { p.reject(new Error(msg)); });
+      pending.clear();
+      ready = null; // allow a re-boot on next call
+    });
+  }
+
+  function collectBuffers(obj, out, seen) {
+    if (!obj || typeof obj !== "object") return;
+    if (obj instanceof ArrayBuffer) { out.push(obj); return; }
+    if (seen.has(obj)) return; seen.add(obj);
+    if (Array.isArray(obj)) { obj.forEach(function (x) { collectBuffers(x, out, seen); }); return; }
+    Object.keys(obj).forEach(function (k) { collectBuffers(obj[k], out, seen); });
+  }
+
+  function call(name) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    var transfer = [];
+    collectBuffers(args, transfer, new Set());
+    var id = ++seq;
+    return new Promise(function (resolve, reject) {
+      pending.set(id, { resolve: resolve, reject: reject });
+      worker.postMessage({ id: id, name: name, args: args }, transfer);
+    });
+  }
+
+  function ensureReady() {
+    if (!ready) {
+      nativeLog("boot: creating worker + instantiating WASM");
+      bootWorker();
+      ready = call("initialize", { cacheSize: 0, useNativeIntGemm: false })
+        .then(function (r) { nativeLog("boot: engine ready"); return r; })
+        .catch(function (err) { nativeLog("boot FAILED: " + ((err && err.message) || err)); throw err; });
+    }
+    return ready;
+  }
+
+  function touch(pair) {
+    var i = loadOrder.indexOf(pair);
+    if (i >= 0) loadOrder.splice(i, 1);
+    loadOrder.push(pair);
+  }
+
+  function evict() {
+    while (loadOrder.length > MAX_RESIDENT) {
+      var old = loadOrder.shift();
+      loaded.delete(old);
+      call("freeTranslationModel", { from: old.slice(0, 2), to: old.slice(2, 4) }).catch(function () {});
+    }
+  }
+
+  async function fetchAB(url, optional) {
+    var r = await fetch(url);
+    if (!r.ok) { if (optional) return null; throw new Error("fetch " + url + " -> " + r.status); }
+    return await r.arrayBuffer();
+  }
+
+  async function ensureModel(pair) {
+    await ensureReady();
+    if (loaded.has(pair)) { touch(pair); return true; }
+    var from = pair.slice(0, 2), to = pair.slice(2, 4);
+    var base = "bergamot-asset://engine/models/" + pair + "/";
+    var model = await fetchAB(base + "model.bin", false);
+    var lex = await fetchAB(base + "lex.bin", false);
+    var vocab = await fetchAB(base + "vocab.spm", false);
+    var quality = await fetchAB(base + "quality.bin", true);
+    var buffers = { model: model, shortlist: lex, vocabs: [vocab] };
+    if (quality) buffers.qualityModel = quality;
+    await call("loadTranslationModel", { from: from, to: to }, buffers);
+    loaded.add(pair);
+    touch(pair);
+    evict();
+    nativeLog("model loaded: " + pair);
+    return true;
+  }
+
+  // pairs: [{from,to}] (direct) or [{from,to},{from,to}] (English pivot).
+  // texts: array of plain strings. Returns array of translated strings.
+  async function translate(pairs, texts) {
+    nativeLog("translate n=" + texts.length + " pairs=" + JSON.stringify(pairs));
+    await ensureReady();
+    for (var i = 0; i < pairs.length; i++) {
+      await ensureModel(pairs[i].from + pairs[i].to);
+    }
+    var payload = texts.map(function (t) { return { text: t, html: false }; });
+    var res = await call("translate", { models: pairs, texts: payload });
+    return res.map(function (r) { return (r && r.target && r.target.text) || ""; });
+  }
+
+  window.__bergamot = {
+    ping: function () { return ensureReady().then(function () { return "ready"; }); },
+    ensureModel: ensureModel,
+    translate: translate,
+    loadedPairs: function () { return Array.from(loaded); }
+  };
+})();
+</script>
+</body>
+</html>

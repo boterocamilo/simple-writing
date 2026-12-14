@@ -4,13 +4,13 @@
 # (Accessibility) valid across rebuilds; ad-hoc signatures change with every build.
 set -euo pipefail
 
-IDENTITY="Nogrammerly Local Signing"
+IDENTITY="Simple Local Signing"
 if security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
   echo "Signing identity \"$IDENTITY\" already exists."
   exit 0
 fi
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nogrammerly-signing.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/simple-signing.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 PASSWORD="$(uuidgen)"
 

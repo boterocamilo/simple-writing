@@ -1,111 +1,127 @@
 import UIKit
-import NogrammerlyCore
+import SimpleCore
 
-/// The strip above the keys: a ✦ rewrite button, then one chip per suggestion.
+/// The strip above the keys: a rewrite button, the top fix as a chip, and a capsule with the issue count
+/// whose shapes show which kinds of issue there are. The capsule opens review mode.
 final class SuggestionBar: UIView {
     var onRewrite: (() -> Void)?
-    var onTap: ((WritingSuggestion) -> Void)?
-    var onIgnore: ((WritingSuggestion) -> Void)?
+    var onTopFix: ((ReviewIssue) -> Void)?
+    var onIgnore: ((ReviewIssue) -> Void)?
+    var onIssues: (() -> Void)?
 
     private let rewriteButton = UIButton(configuration: .plain())
-    private let scroll = UIScrollView()
-    private let chips = UIStackView()
+    private let fixHolder = UIView()
     private let status = UILabel()
+    private let issuesButton = CapsuleButton(configuration: .filled())
+    private var fixButton: CapsuleButton?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(systemName: "sparkles")
-        configuration.baseForegroundColor = .systemIndigo
+        configuration.baseForegroundColor = .simpleAccentText
         rewriteButton.configuration = configuration
         rewriteButton.accessibilityLabel = "Rewrite"
         rewriteButton.addAction(UIAction { [weak self] _ in self?.onRewrite?() }, for: .touchUpInside)
 
-        status.font = .systemFont(ofSize: 14)
+        status.font = .preferredFont(forTextStyle: .footnote)
+        status.adjustsFontForContentSizeCategory = true
         status.textColor = .secondaryLabel
+        issuesButton.addAction(UIAction { [weak self] _ in self?.onIssues?() }, for: .touchUpInside)
+        issuesButton.setContentHuggingPriority(.required, for: .horizontal)
+        issuesButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        fixHolder.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        chips.axis = .horizontal
-        chips.spacing = 8
-        chips.alignment = .center
-        scroll.showsHorizontalScrollIndicator = false
-        // iOS 26+ blurs a scroll view's edges; in a 44pt strip that blur covers the chips entirely.
-        for edge in [scroll.topEdgeEffect, scroll.bottomEdgeEffect, scroll.leftEdgeEffect, scroll.rightEdgeEffect] { edge.isHidden = true }
-        scroll.addSubview(chips)
-        chips.translatesAutoresizingMaskIntoConstraints = false
-
-        let stack = UIStackView(arrangedSubviews: [rewriteButton, status, scroll])
+        let stack = UIStackView(arrangedSubviews: [rewriteButton, fixHolder, status, issuesButton])
         stack.axis = .horizontal
-        stack.spacing = 4
+        stack.spacing = 8
+        stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            rewriteButton.widthAnchor.constraint(equalToConstant: 40),
-            chips.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            chips.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            chips.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            chips.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            chips.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor)
+            rewriteButton.widthAnchor.constraint(equalToConstant: 44),
+            rewriteButton.heightAnchor.constraint(equalToConstant: 44)
         ])
-        show([], hasText: false)
+        showStatus("Simple", canRewrite: false)
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    required init?(coder: NSCoder) { nil }
 
-    func show(_ suggestions: [WritingSuggestion], hasText: Bool) {
-        chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        suggestions.forEach { chips.addArrangedSubview(chip(for: $0)) }
-        scroll.isHidden = suggestions.isEmpty
-        status.isHidden = !suggestions.isEmpty
-        status.text = hasText ? "Looks good" : "Nogrammerly"
+    /// `topFix` is the issue offered as a chip; `issues` is everything found.
+    func show(topFix: ReviewIssue?, issues: [ReviewIssue], hasText: Bool) {
         rewriteButton.isEnabled = hasText
-        scroll.contentOffset = .zero
+        fixButton?.removeFromSuperview()
+        fixButton = nil
+        if let topFix, topFix.replacement != nil {
+            let button = chip(for: topFix)
+            fixHolder.addSubview(button)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                button.leadingAnchor.constraint(equalTo: fixHolder.leadingAnchor),
+                button.trailingAnchor.constraint(lessThanOrEqualTo: fixHolder.trailingAnchor),
+                button.centerYAnchor.constraint(equalTo: fixHolder.centerYAnchor)
+            ])
+            fixButton = button
+        }
+        fixHolder.isHidden = fixButton == nil
+        status.isHidden = fixButton != nil || !issues.isEmpty
+        status.text = hasText ? "Looks good" : "Simple"
+        updateIssuesButton(issues)
     }
 
-    /// Shown instead of the chips while the rewrite panel is open.
-    func showStatus(_ text: String) {
-        chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        scroll.isHidden = true
+    /// Shown in place of the chip while a panel is open, or while the check runs.
+    func showStatus(_ text: String, canRewrite: Bool = true) {
+        fixButton?.removeFromSuperview()
+        fixButton = nil
+        fixHolder.isHidden = true
         status.isHidden = false
         status.text = text
+        rewriteButton.isEnabled = canRewrite
+        issuesButton.isHidden = true
     }
 
-    private func chip(for suggestion: WritingSuggestion) -> ChipButton {
+    private func updateIssuesButton(_ issues: [ReviewIssue]) {
+        issuesButton.isHidden = issues.isEmpty
+        guard !issues.isEmpty else { return }
+        let kinds = IssueKind.allCases.filter { kind in issues.contains { $0.kind == kind } }
         var configuration = UIButton.Configuration.filled()
-        configuration.baseBackgroundColor = suggestion.kind.color.withAlphaComponent(0.15)
+        configuration.baseBackgroundColor = .tertiarySystemFill
         configuration.baseForegroundColor = .label
         configuration.cornerStyle = .capsule
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
-        configuration.image = UIImage(systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 7))
-        configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in suggestion.kind.color }
-        configuration.imagePadding = 6
-        let text = suggestion.replacement.map { "\(suggestion.original) → \($0)" } ?? "\(suggestion.original): \(suggestion.title)"
-        configuration.attributedTitle = AttributedString(text, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 14, weight: .medium)]))
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+        configuration.image = IssueStyle.markers(kinds)
+        configuration.imagePadding = 8
+        let title = issues.count == 1 ? "1 issue" : "\(issues.count) issues"
+        configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .footnote)]))
+        issuesButton.configuration = configuration
+        issuesButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        let spoken = kinds.map { IssueStyle.spoken($0) }.joined(separator: ", ")
+        issuesButton.accessibilityLabel = "\(title): \(spoken)"
+        issuesButton.accessibilityHint = "Opens review mode."
+    }
+
+    private func chip(for issue: ReviewIssue) -> CapsuleButton {
+        var configuration = UIButton.Configuration.filled()
+        configuration.baseBackgroundColor = IssueStyle.shape(issue.kind).withAlphaComponent(0.18)
+        configuration.baseForegroundColor = .label
+        configuration.cornerStyle = .capsule
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+        configuration.image = IssueStyle.marker(issue.kind, side: 10)
+        configuration.imagePadding = 8
+        let replacement = issue.replacement ?? ""
+        let text = replacement.isEmpty ? "Delete \(issue.original)" : "\(issue.original) → \(replacement)"
+        configuration.attributedTitle = AttributedString(text, attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .callout)]))
         configuration.titleLineBreakMode = .byTruncatingTail
-        let button = ChipButton(chip: configuration)
-        button.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
-        button.accessibilityLabel = suggestion.replacement.map { "Change \(suggestion.original) to \($0)" } ?? "\(suggestion.title): \(suggestion.original). Opens rewrite."
+        let button = CapsuleButton(configuration: configuration)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.accessibilityLabel = replacement.isEmpty ? "Delete \(issue.original)" : "Change \(issue.original) to \(replacement)"
         button.accessibilityHint = "Press and hold to ignore."
-        button.addAction(UIAction { [weak self] _ in self?.onTap?(suggestion) }, for: .touchUpInside)
-        button.onHold = { [weak self] in self?.onIgnore?(suggestion) }
+        button.addAction(UIAction { [weak self] _ in self?.onTopFix?(issue) }, for: .touchUpInside)
+        button.onHold = { [weak self] in self?.onIgnore?(issue) }
         return button
-    }
-}
-
-/// A chip that also reports a press-and-hold (UIButton has no long-press event).
-private final class ChipButton: UIButton {
-    var onHold: (() -> Void)?
-
-    convenience init(chip configuration: UIButton.Configuration) {
-        self.init(type: .system)
-        self.configuration = configuration
-        addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(held(_:))))
-    }
-
-    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
-        if gesture.state == .began { onHold?() }
     }
 }

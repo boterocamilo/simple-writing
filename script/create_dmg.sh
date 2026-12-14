@@ -2,11 +2,11 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="Nogrammerly"
+APP_NAME="Simple"
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
 DMG_PATH="$ROOT_DIR/dist/$APP_NAME-Installer.dmg"
-ICON_FILE="$ROOT_DIR/Assets/Nogrammerly.icns"
-STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nogrammerly-dmg.XXXXXX")"
+ICON_FILE="$ROOT_DIR/Assets/Simple.icns"
+STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/simple-dmg.XXXXXX")"
 SOURCE_DIR="$STAGING_DIR/$APP_NAME"
 RW_DMG="$STAGING_DIR/rw.dmg"
 DEVICE=""

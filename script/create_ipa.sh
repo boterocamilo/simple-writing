@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds an UNSIGNED dist/Nogrammerly-iOS-unsigned.ipa (app + keyboard extension).
+# Builds an UNSIGNED dist/Simple-iOS-unsigned.ipa (app + keyboard extension).
 # Sign and install it with your own Apple ID using AltStore or Sideloadly.
 # Same approach as https://github.com/adro0303/ipa-builder: build with code signing
 # off, then zip the .app into Payload/.
@@ -7,14 +7,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BUILD=.build/ios-ipa
-OUT=dist/Nogrammerly-iOS-unsigned.ipa
+OUT=dist/Simple-iOS-unsigned.ipa
 rm -rf "$BUILD" "$OUT"
 
 LOG="$BUILD/xcodebuild.log"
 mkdir -p "$BUILD"
 if ! xcodebuild \
-  -project iOS/Nogrammerly.xcodeproj \
-  -scheme NogrammerlyiOS \
+  -project iOS/Simple.xcodeproj \
+  -scheme SimpleiOS \
   -configuration Release \
   -sdk iphoneos \
   -destination "generic/platform=iOS" \
@@ -26,8 +26,8 @@ if ! xcodebuild \
   exit 1
 fi
 
-APP="$BUILD/DerivedData/Build/Products/Release-iphoneos/NogrammerlyiOS.app"
-[ -d "$APP/PlugIns/NogrammerlyKeyboard.appex" ] || { echo "Build failed or keyboard extension missing: $APP" >&2; exit 1; }
+APP="$BUILD/DerivedData/Build/Products/Release-iphoneos/SimpleiOS.app"
+[ -d "$APP/PlugIns/SimpleKeyboard.appex" ] || { echo "Build failed or keyboard extension missing: $APP" >&2; exit 1; }
 
 mkdir -p "$BUILD/Payload" dist
 cp -R "$APP" "$BUILD/Payload/"

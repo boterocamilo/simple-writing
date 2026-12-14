@@ -1,6 +1,8 @@
 import Foundation
 import Observation
-import NogrammerlyCore
+import UIKit
+import SimpleCore
+import SimpleTranslate
 
 /// The in-app document: instant rule checks on every edit, then on-device AI checks once typing pauses.
 @MainActor @Observable
@@ -22,6 +24,12 @@ final class EditorModel {
     /// Set when a rewrite is ready to review; nil hides the preview.
     var rewrite: Rewrite?
     var message: String?
+    /// The translation in progress; nil hides the translate sheet.
+    var translation: TranslationFlow?
+    /// What the translation covers: the selection when there was one, else the whole document.
+    private(set) var translationRange = NSRange(location: 0, length: 0)
+    /// The editor's selection (UTF-16), kept so Translate can take just that.
+    var selection = NSRange(location: 0, length: 0)
 
     struct Rewrite: Identifiable {
         let id = UUID()
@@ -30,6 +38,15 @@ final class EditorModel {
         let tone: WritingTone
     }
 
+    /// The document's language, detected like the keyboard does ("es"); checks run in it.
+    private(set) var language = "en"
+    private var languageDetector: LanguageHysteresis = {
+        var detector = LanguageHysteresis()
+        detector.setUserLanguages(Locale.preferredLanguages
+            + UITextInputMode.activeInputModes.compactMap(\.primaryLanguage).filter { $0 != "dictation" && $0 != "emoji" })
+        detector.setCheckableLanguages(UITextChecker.availableLanguages + ["en"])
+        return detector
+    }()
     private var ignored: Set<String> = []
     private var proofreadTask: Task<Void, Never>?
 
@@ -40,14 +57,17 @@ final class EditorModel {
 
     func refresh() {
         let current = text
-        let result = WritingEngine.analyze(current)
+        if current.allSatisfy(\.isWhitespace) { languageDetector.reset() }
+        language = languageDetector.update(with: current)
+        let language = language
+        let result = WritingEngine.analyze(current, language: language)
         analysis = result
         show(result.suggestions)
         proofreadTask?.cancel()
         proofreadTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled else { return }
-            let found = await AIWriter.proofread(current)
+            let found = await AIWriter.proofread(current, language: language)
             guard let self, !Task.isCancelled, self.text == current, !found.isEmpty else { return }
             self.show(WritingEngine.merge(result.suggestions, found))
         }
@@ -87,6 +107,27 @@ final class EditorModel {
         guard text == rewrite.original else { message = "The text changed, so the rewrite was not applied."; return }
         text = rewrite.rewritten
         self.rewrite = nil
+    }
+
+    /// Opens the translate sheet for the whole document.
+    /// Translates the selection, or the whole document when nothing is selected.
+    func startTranslation() {
+        let ns = text as NSString
+        let range = selection.length > 0 && NSMaxRange(selection) <= ns.length ? selection : NSRange(location: 0, length: ns.length)
+        let original = ns.substring(with: range)
+        guard original.contains(where: \.isLetter) else { message = "There's nothing to translate yet."; return }
+        translationRange = range
+        translation = TranslationFlow(original: original, translator: .app, device: "this iPhone")
+    }
+
+    /// Puts a translation in place of what was translated, unless that text changed meanwhile.
+    func acceptTranslation(_ translated: String, of original: String) {
+        let ns = text as NSString
+        guard NSMaxRange(translationRange) <= ns.length, ns.substring(with: translationRange) == original else {
+            message = "The text changed while translating, so the translation was not applied."
+            return
+        }
+        text = ns.replacingCharacters(in: translationRange, with: translated)
     }
 
     func clear() { text = "" }

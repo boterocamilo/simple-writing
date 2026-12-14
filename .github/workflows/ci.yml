@@ -1,0 +1,130 @@
+# Simple's CI: the stages of scripts/ci.sh (run it locally before pushing).
+# Replaces Nogrammerly's swift.yml, which fetched harper-ls and built the old app.
+#
+# Unverified until the repository has a GitHub remote: written and run locally only (2026-12-14).
+# Needs a runner with Xcode 26 (iOS 26 SDK, FoundationModels).
+
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HARPER_KEY: harper-xcframework-${{ hashFiles('rust/harper-bridge/Cargo.lock', 'rust/harper-bridge/src/**', 'rust/harper-bridge/Cargo.toml', 'rust/vendor/**', 'scripts/build-harper-xcframework.sh', 'Vendor/HarperBridge/*.h', 'Vendor/HarperBridge/module.modulemap') }}
+
+jobs:
+  # Fast checks: house rules, privacy guards, licences.
+  checks:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch the Rust crates (for the licence guard)
+        run: cd rust/harper-bridge && cargo fetch --locked
+      - name: Lint and guards
+        run: scripts/ci.sh lint guards
+
+  # Harper for Apple platforms, cached on its sources.
+  harper:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: Vendor/HarperBridge/HarperBridge.xcframework
+          key: ${{ env.HARPER_KEY }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, aarch64-apple-darwin, x86_64-apple-darwin
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Build HarperBridge.xcframework
+        run: scripts/ci.sh harper
+
+  # Unit tests, the Mac bundle, and the keystroke benchmark (reported; the median is gated).
+  mac:
+    needs: harper
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: Vendor/HarperBridge/HarperBridge.xcframework
+          key: ${{ env.HARPER_KEY }}
+          fail-on-cache-miss: true
+      - name: Tests, Mac bundle, benchmark
+        run: scripts/ci.sh test mac bench
+      - name: Benchmark summary
+        if: always()
+        run: |
+          echo "### Keystroke benchmark (debug build, shared runner: report only)" >> "$GITHUB_STEP_SUMMARY"
+          grep local_harper_keystroke build/ci-logs/bench.txt >> "$GITHUB_STEP_SUMMARY" || echo "no result" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-logs-mac
+          path: build/ci-logs
+
+  # Pull requests: the keystroke benchmark on the base branch and on the PR, interleaved on one runner.
+  bench-compare:
+    if: github.event_name == 'pull_request'
+    needs: harper
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/cache/restore@v4
+        with:
+          path: Vendor/HarperBridge/HarperBridge.xcframework
+          key: ${{ env.HARPER_KEY }}
+          fail-on-cache-miss: true
+      - name: Base against branch
+        run: scripts/bench-compare.sh "origin/${{ github.base_ref }}" | tee bench-compare.txt
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Keystroke benchmark: base against branch" >> "$GITHUB_STEP_SUMMARY"
+          cat bench-compare.txt >> "$GITHUB_STEP_SUMMARY" || true
+
+  # The iOS app, keyboard and share extension, unsigned; the IPA for sideloading.
+  ios:
+    needs: harper
+    runs-on: macos-26
+    permissions:
+      contents: write   # only to attach the IPA to a v* release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: Vendor/HarperBridge/HarperBridge.xcframework
+          key: ${{ env.HARPER_KEY }}
+          fail-on-cache-miss: true
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build for iOS
+        run: scripts/ci.sh ios
+      - name: Unsigned IPA
+        run: script/create_ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Simple-iOS-unsigned
+          path: dist/Simple-iOS-unsigned.ipa
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/Simple-iOS-unsigned.ipa --clobber

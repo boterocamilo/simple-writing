@@ -2,13 +2,15 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ARTWORK="$ROOT_DIR/Assets/Nogrammerly-icon.png"
 SOURCE_IMAGE="$ROOT_DIR/Assets/AppIcon.png"
-ICONSET_DIR="$ROOT_DIR/Assets/Nogrammerly.iconset"
-OUTPUT_ICON="$ROOT_DIR/Assets/Nogrammerly.icns"
+ICONSET_DIR="$ROOT_DIR/Assets/Simple.iconset"
+OUTPUT_ICON="$ROOT_DIR/Assets/Simple.icns"
 
-# Mask the square artwork into a macOS-shaped icon (transparent corners, standard padding).
-swift "$ROOT_DIR/script/make_artwork.swift" icon "$ARTWORK" "$SOURCE_IMAGE"
+# Simple's mark (circle, square, triangle) drawn on the macOS icon grid: an 824 pt rounded square
+# on a 1024 pt canvas. The same script draws the iOS icon; that copy is thrown away here.
+IOS_SCRATCH="$(mktemp -d)"
+swift "$ROOT_DIR/script/draw_icon.swift" "$SOURCE_IMAGE" "$IOS_SCRATCH/ios.png"
+rm -rf "$IOS_SCRATCH"
 
 rm -rf "$ICONSET_DIR"
 mkdir -p "$ICONSET_DIR"

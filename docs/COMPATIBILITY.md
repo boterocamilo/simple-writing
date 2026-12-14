@@ -1,8 +1,10 @@
 # App compatibility
 
-Nogrammerly works in another app only as well as that app describes its text to the operating system (macOS Accessibility, Windows UI Automation). This list says what has actually been checked, and by whom. If an app isn't listed, nobody has reported on it yet.
+Simple works in another app only as well as that app describes its text to the operating system (macOS Accessibility). This list says what has actually been checked, and by whom. If an app isn't listed, nobody has reported on it yet.
 
-**Tried it in an app?** [Send a compatibility report](https://github.com/gaurabh-pei/nogrammerly/issues/new?template=app_compatibility.yml). Reports that say "it works" are as useful as bug reports.
+> **Inherited results.** Every row below was recorded with Nogrammerly 1.5.x, the code Simple is forked from. Simple reads fields, places underlines and replaces text the same way, but its checker and window changed, so treat these rows as a starting point until they are re-tested with Simple. Version numbers and issue links refer to Nogrammerly's repository. The Windows rows are for Nogrammerly's Windows version, which Simple doesn't ship.
+
+**Tried it in an app?** Open an issue with the app compatibility form. Reports that say "it works" are as useful as bug reports.
 
 Legend: ✅ works · ⚠️ works with a workaround or partly · ❌ doesn't work yet · ❓ not tested yet
 
@@ -20,6 +22,10 @@ Legend: ✅ works · ⚠️ works with a workaround or partly · ❌ doesn't wor
 | Zoom (chat) | ❓ | ❓ | ❓ | | |
 | Google Chrome | ✅ | ✅ | ❓ | From 1.5.1: underlines in the right place, right-click › Replace and ⌘Z work. Earlier versions didn't see Chrome's text fields at all ([#21](https://github.com/gaurabh-pei/nogrammerly/issues/21)). | Maintainer, 1 Dec 2026 |
 | Brave, Arc, Edge, Vivaldi, Opera | ❓ | ❓ | ❓ | Chromium browsers, handled the same way as Chrome from 1.5.1 but not tested yet. | Brave was reported in [Discussion #2](https://github.com/gaurabh-pei/nogrammerly/discussions/2) |
+| Dia, ChatGPT Atlas, Comet, Thorium, other Chromium browsers | ❓ | ❓ | ❓ | Simple (Dec 2026) recognises them by bundle ID, or by Chromium's renderer helper in the app bundle, and asks them for their accessibility tree like Chrome. Not tested. | Simple, 14 Dec 2026 |
+| Firefox (and Zen, LibreWolf, Waterfox, Floorp) | ❓ | ❓ | ❓ | Simple (Dec 2026) asks Firefox for its tree the same way as Chromium. Whether Firefox exposes web text fields to it is not tested yet. | Simple, 14 Dec 2026 |
+| Web editors (Gmail, Notion, Slack web, Outlook web, ChatGPT and Claude chat boxes) | ❓ | ❓ | ❓ | Simple (Dec 2026) follows a focused part of a rich editor to its editable ancestor, reads the selection back before replacing, and falls back to paste when the editor puts its own text back. Needs a test per site. | Simple, 14 Dec 2026 |
+| Google Docs | ❌ | ❌ | ❌ | Docs draws its text itself, so there is no text field to read. Simple says so in its menu and suggests Docs' screen reader support (not tested), or Rewrite/Translate from the menu bar on a selection. | Simple, 14 Dec 2026 |
 | Safari | ✅ | ✅ | ❓ | Tested in a web page text area: underlines in the right place, right-click › Replace and ⌘Z work. Since [#27](https://github.com/gaurabh-pei/nogrammerly/issues/27), the field button stays off the address bar and search fields (checked against Safari's Accessibility tree; not yet re-tested by focusing the address bar). | Maintainer, 1 Dec 2026 |
 | Sublime Text | ❓ | ❓ | ❓ | | |
 | Discord, VS Code | ❓ | ❓ | ❓ | Electron, so they should behave like Slack. | |
@@ -43,5 +49,5 @@ The keyboard works in any app that allows third-party keyboards. iOS always swit
 
 | App | Fix chips | Rewrite | Notes | Source |
 |---|---|---|---|---|
-| Nogrammerly editor | ✅ | ✅ | | Maintainer, real iPhone 15 Pro |
+| Nogrammerly's editor (now Simple's Write tab) | ✅ | ✅ | | Maintainer, real iPhone 15 Pro |
 | Messages, Mail, Notes, Slack, WhatsApp | ❓ | ❓ | Some apps share only the current paragraph with keyboards. | |

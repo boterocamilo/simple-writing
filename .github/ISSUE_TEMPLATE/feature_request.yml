@@ -11,4 +11,4 @@ body:
   - type: textarea
     id: idea
     attributes:
-      label: How would you like Nogrammerly to help?
+      label: How would you like Simple to help?

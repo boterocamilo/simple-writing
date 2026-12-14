@@ -1,13 +1,14 @@
 import XCTest
 
-/// Drives the Nogrammerly keyboard in the app's "Try it" field. The keyboard must be enabled on the
+/// Drives the Simple keyboard in the app's "Try it" field. The keyboard must be enabled on the
 /// simulator first (Settings → General → Keyboard → Keyboards, or the AppleKeyboards default).
 final class KeyboardUITests: XCTestCase {
     @MainActor
     func testKeyboardTypesAndFixesTypo() throws {
         let app = XCUIApplication()
         app.launch()
-        app.buttons["Keyboard"].firstMatch.tap()
+        app.tabBars.buttons["Settings"].firstMatch.tap()
+        app.buttons["Simple Keyboard"].firstMatch.tap()
         let field = app.descendants(matching: .any)["tryField"].firstMatch
         // The "Try it" row is at the bottom of a lazy list, so it only exists once scrolled to.
         for _ in 0..<4 where !field.exists { app.swipeUp() }
@@ -16,7 +17,7 @@ final class KeyboardUITests: XCTestCase {
 
         // Empty field: auto-capitalisation shows capitals, then lower case after one letter.
         let capitalT = app.buttons["T"]
-        XCTAssertTrue(capitalT.waitForExistence(timeout: 10), "Nogrammerly keyboard did not appear")
+        XCTAssertTrue(capitalT.waitForExistence(timeout: 10), "Simple keyboard did not appear")
         capitalT.tap()
         app.buttons["e"].tap()
         app.buttons["h"].tap()

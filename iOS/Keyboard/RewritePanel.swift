@@ -1,5 +1,5 @@
 import UIKit
-import NogrammerlyCore
+import SimpleCore
 
 /// Takes the place of the keys while a rewrite is generated and reviewed.
 final class RewritePanel: UIView {
@@ -40,7 +40,7 @@ final class RewritePanel: UIView {
         retry.accessibilityLabel = "Try again"
         retry.addAction(UIAction { [weak self] _ in self?.onRetry?() }, for: .touchUpInside)
         accept.configuration?.title = "Replace"
-        accept.configuration?.baseBackgroundColor = .systemIndigo
+        accept.configuration?.baseBackgroundColor = .simpleAccent
         accept.addAction(UIAction { [weak self] _ in self?.onAccept?() }, for: .touchUpInside)
 
         let buttons = UIStackView(arrangedSubviews: [closeButton, retry, UIView(), accept])

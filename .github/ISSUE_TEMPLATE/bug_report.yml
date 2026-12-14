@@ -32,5 +32,5 @@ body:
     id: logs
     attributes:
       label: Logs (optional)
-      description: Run `log stream --predicate 'process == "Nogrammerly"'` while reproducing. Please remove any of your own text first.
+      description: Run `log stream --predicate 'process == "Simple"'` while reproducing. Please remove any of your own text first.
       render: text

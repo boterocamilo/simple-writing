@@ -1,9 +1,11 @@
 import SwiftUI
 import UIKit
-import NogrammerlyCore
+import SimpleCore
 
 struct KeyboardSetupScreen: View {
     @State private var tryText = ""
+    /// The step numbers' circle grows with the text size, so the number never gets clipped.
+    @ScaledMetric(relativeTo: .headline) private var stepCircle: CGFloat = 26
 
     var body: some View {
         List {
@@ -12,8 +14,8 @@ struct KeyboardSetupScreen: View {
             }
             Section("Turn on the keyboard") {
                 step(1, "Tap **Open Settings** below.")
-                step(2, "Tap **Keyboards**, then turn on **Nogrammerly**.")
-                step(3, "In any app, hold the 🌐 key and choose **Nogrammerly**.")
+                step(2, "Tap **Keyboards**, then turn on **Simple**.")
+                step(3, "In any app, hold the 🌐 key and choose **Simple**.")
                 Button("Open Settings", systemImage: "gear") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
@@ -25,23 +27,27 @@ struct KeyboardSetupScreen: View {
                       systemImage: AIWriter.isAvailable ? "apple.intelligence" : "exclamationmark.triangle")
             }
             Section {
-                Label("Nogrammerly does not ask for Full Access, so iOS blocks the keyboard from the network. What you type stays on this device.", systemImage: "lock.shield")
+                Label("Simple does not ask for Full Access, so iOS blocks the keyboard from the network. What you type stays on this device.", systemImage: "lock.shield")
             } header: {
                 Text("Privacy")
             }
             Section("Try it") {
-                TextField("Type here with the Nogrammerly keyboard", text: $tryText, axis: .vertical)
+                TextField("Type here with the Simple keyboard", text: $tryText, axis: .vertical)
                     .accessibilityIdentifier("tryField")
                     .lineLimit(3...6)
             }
         }
+        // Prominent headers are full contrast; the default grey failed the audit.
+        .headerProminence(.increased)
         .navigationTitle("Keyboard")
     }
 
     private func step(_ number: Int, _ text: LocalizedStringKey) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text("\(number)").font(.headline).foregroundStyle(.white)
-                .frame(width: 26, height: 26).background(.indigo, in: .circle)
+            Text("\(number)").font(.headline).foregroundStyle(Color(uiColor: .systemBackground))
+                .frame(minWidth: stepCircle, minHeight: stepCircle)
+                .background(Color(uiColor: .simpleAccentText), in: .circle)
+                .accessibilityHidden(true)
             Text(text)
         }
     }

@@ -1,42 +1,66 @@
 # Contributing
 
-Thanks for helping make Nogrammerly better! Issues and pull requests are welcome.
+Thanks for helping make Simple better. Issues and pull requests are welcome.
 
-## No code needed: test it in your app
+## No code needed
 
-The most useful thing you can do is try Nogrammerly in the apps you write in every day and [send a compatibility report](https://github.com/gaurabh-pei/nogrammerly/issues/new?template=app_compatibility.yml). It takes about two minutes, and "it works" is a useful answer. Reports go into the [compatibility list](docs/COMPATIBILITY.md), which shows which apps still need testing.
-
-Also tell us if something nearly made you give up during setup, in the [setup feedback discussion](https://github.com/gaurabh-pei/nogrammerly/discussions/16).
-
-## Good first contributions
-
-Issues that are small and well described are labelled [**good first issue**](https://github.com/gaurabh-pei/nogrammerly/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Bigger ones where help is welcome are labelled [**help wanted**](https://github.com/gaurabh-pei/nogrammerly/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). Comment on an issue before you start, so two people don't do the same work.
-
-- **Style rules.** Add phrase rules to `styleRules` in `Sources/NogrammerlyCore/WritingEngine.swift`, with a test in `Tests/NogrammerlyTests/WritingEngineTests.swift`. The rules are shared by the Mac and iPhone apps.
-- **App compatibility fixes.** Cross-app reading, underlines and replacement on the Mac live in `Sources/Nogrammerly/SystemWritingAssistant.swift`.
-- **Docs.** If a setup step confused you, a pull request that makes it clearer is very welcome.
-- **Localization.** The rule-based checks are English-only today.
+- **Try it in the apps you write in.** Tell us whether Simple's underlines and fixes work there,
+  with the app compatibility issue form. "It works" is a useful answer too. Reports go into the
+  [compatibility list](docs/COMPATIBILITY.md).
+- **Write in your language.** Simple checks many languages and detects them from your words. If
+  it picks the wrong language, or misses mistakes in yours, open an issue with an example
+  sentence.
 
 ## Getting started
 
-### Mac
+Read [CLAUDE.md](CLAUDE.md) (the house rules) and [docs/PLAN.md](docs/PLAN.md) (the architecture and
+what is in progress) first.
 
 ```bash
-./script/create_signing_identity.sh   # once: keeps the Accessibility permission across rebuilds
-./script/build_and_run.sh             # build and launch dist/Nogrammerly.app
-swift test                            # run the tests
+# Once: Harper for Apple platforms (needs rustup)
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin x86_64-apple-darwin
+scripts/build-harper-xcframework.sh
+script/create_signing_identity.sh        # keeps the Mac's Accessibility permission across rebuilds
+
+swift test                               # unit tests
+script/build_and_run.sh --bundle         # the Mac app, in build/Simple.app
+cd iOS && xcodegen                       # the iOS project (see iOS/README.md)
 ```
 
-You only need the Xcode Command Line Tools; full Xcode isn't required. AI features need macOS 26+ with Apple Intelligence turned on.
+Before you open a pull request, run `scripts/ci.sh`. It runs what CI runs: lint, the privacy and
+licence guards, the tests, and the Mac and iOS builds.
 
-### iPhone and Windows
+## Where things live
 
-- iPhone and iPad: see [iOS/README.md](iOS/README.md). You need full Xcode 26+.
-- Windows: see [windows/README.md](windows/README.md#build-from-source). You need Windows and .NET 10.
+| | |
+|---|---|
+| Shared checks (spelling, rules, language detection, Apple Intelligence) | `Sources/SimpleCore` |
+| Translation for the apps and the share extension | `Sources/SimpleTranslate`, `Packages/BergamotKit` |
+| The Mac app | `Sources/Simple` (`MainView.swift` for the window, `SystemWritingAssistant.swift` for other apps) |
+| The iOS app, keyboard and share extension | `iOS/App`, `iOS/Keyboard`, `iOS/Share`, `iOS/Shared` |
+| Harper's C interface | `rust/harper-bridge`, `Sources/HarperKit` |
 
-## Guidelines
+Good first contributions:
 
-- Keep everything on-device. Pull requests that send user text over the network won't be accepted.
-- Never read secure (password) fields.
-- Match the surrounding code style, keep changes focused, and add a test where it makes sense.
-- Testing tip: run `.build/debug/Nogrammerly` from a terminal that has Accessibility access. It inherits that permission, so you don't need to re-grant it after each build.
+- **Phrase rules.** Add English rules to `styleRules` in `Sources/SimpleCore/WritingEngine.swift`,
+  with a test in `Tests/SimpleTests/WritingEngineTests.swift`.
+- **Language detection.** Short or mixed messages that land on the wrong language make good test
+  cases for `Tests/SimpleTests/LanguageHysteresisTests.swift`.
+- **App compatibility.** Reading, underlines and replacing text in other Mac apps live in
+  `Sources/Simple/SystemWritingAssistant.swift`.
+
+## Rules
+
+- **Keep everything on the device.** Pull requests that send user text over the network won't be
+  accepted. `scripts/guards.sh` flags the common networking APIs outside the translation model
+  downloader (which asks first), but it is a text search, not proof, so reviewers check too.
+- **Never read secure (password) fields.**
+- **The keyboard stays small.** It never links WebKit or the translation engine.
+- **Follow the UI rules in CLAUDE.md.** Use text styles only, semantic colours, radii of 8, 12 or 22,
+  44 pt touch targets on iOS, and a VoiceOver label on every icon-only control. The job shapes and
+  colours carry meaning: red circle for spelling, blue square for grammar, green triangle for style,
+  yellow for translation, teal for privacy. Lint checks what it can. iOS screens also run Apple's
+  accessibility audit (`scripts/ci.sh audit`).
+- **Credit what you add.** A new dependency needs its licence in
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the guards check the Rust crates' licences.
+- **Keep changes focused,** match the surrounding style, and add a test where it makes sense.
