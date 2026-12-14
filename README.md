@@ -10,6 +10,8 @@ No account, no telemetry, and your text never leaves your device.</p>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/iOS-26%2B-black?logo=apple" alt="iOS 26+">
   <img src="https://img.shields.io/badge/privacy-on--device-0a7c86" alt="On-device">
+  <a href="https://github.com/boterocamilo/simple-writing/releases/latest"><img src="https://img.shields.io/github/v/release/boterocamilo/simple-writing?label=release" alt="Latest release"></a>
+  <a href="https://github.com/boterocamilo/simple-writing/actions/workflows/ci.yml"><img src="https://github.com/boterocamilo/simple-writing/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-c93400" alt="MIT license"></a>
 </p>
 
@@ -18,8 +20,17 @@ No account, no telemetry, and your text never leaves your device.</p>
 Simple is a fork of [Nogrammerly](https://github.com/gaurabh-pei/nogrammerly) (MIT), rebuilt around
 [Harper](https://github.com/Automattic/harper) for English, the system spell checkers and Apple
 Intelligence for other languages, and [Bergamot](https://github.com/browsermt/bergamot-translator)
-for translation. It is in development: there are no releases yet, so you
-[build it yourself](#build-from-source).
+for translation.
+
+## Install
+
+| | |
+| --- | --- |
+| **Mac, full version** | Download `Simple-mac.zip` from the [latest release](https://github.com/boterocamilo/simple-writing/releases/latest). It is signed and notarized by Apple. Move Simple to Applications, open it, and allow it under System Settings › Privacy & Security › Accessibility so it can check text in other apps and your browser. |
+| **Mac App Store** | *Simple Writing*, coming soon. The App Store requires a sandbox, which rules out checking text in other apps, so the store edition has Write and Translate only. Everywhere mode is in the full version above. |
+| **iPhone and iPad** | *Simple Writing* on the App Store, coming soon. Until then, [build it from source](#build-from-source). |
+
+Requires macOS 14 or iOS 26. The Apple Intelligence features need a device that supports them.
 
 ## What it does
 
