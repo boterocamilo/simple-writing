@@ -871,14 +871,29 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
 
     /// Opens the card for `suggestion` under its word (`rect` in Accessibility coordinates).
     private func showCard(for suggestion: WritingSuggestion, near rect: CGRect) {
-        guard suggestions.contains(where: { SuggestionCardPanel.key(for: $0) == SuggestionCardPanel.key(for: suggestion) }) else { return }
+        let key = SuggestionCardPanel.key(for: suggestion)
+        guard suggestions.contains(where: { SuggestionCardPanel.key(for: $0) == key }) else { return }
+        // The suggestions on screen in reading order, for "2 of 5" and the previous and next buttons.
+        let onScreen = marks.sorted { $0.suggestion.range.location < $1.suggestion.range.location }
+        let index = onScreen.firstIndex { SuggestionCardPanel.key(for: $0.suggestion) == key }
+        func neighbour(_ step: Int) -> (() -> Void)? {
+            guard let index, onScreen.indices.contains(index + step) else { return nil }
+            let target = SuggestionCardPanel.key(for: onScreen[index + step].suggestion)
+            // Looked up again on the click: the marks may have been laid out anew since the card opened.
+            return { [weak self] in
+                guard let self, let mark = self.marks.first(where: { SuggestionCardPanel.key(for: $0.suggestion) == target }) else { return }
+                self.showCard(for: mark.suggestion, near: mark.rect)
+            }
+        }
         card.show(suggestion, near: toCocoa(rect), actions: SuggestionCardActions(
             apply: { [weak self] in self?.card.dismiss(); self?.apply(suggestion) },
             ignore: { [weak self] in self?.card.dismiss(); self?.ignoreSuggestion(suggestion) },
             learn: { [weak self] in self?.card.dismiss(); self?.learn(suggestion) },
             rewrite: { [weak self] tone in self?.card.dismiss(); self?.rewriteSentence(of: suggestion, tone: tone) },
-            close: { [weak self] in self?.card.dismiss() }
-        ))
+            close: { [weak self] in self?.card.dismiss() },
+            previous: neighbour(-1),
+            next: neighbour(1)
+        ), position: index.map { SuggestionCardPosition(jobs: onScreen.map(\.suggestion.job), index: $0) })
     }
 
     private func showMenu(for suggestion: WritingSuggestion) {

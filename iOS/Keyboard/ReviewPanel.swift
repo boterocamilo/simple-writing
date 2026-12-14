@@ -573,8 +573,7 @@ final class IssueCardView: UIView {
     var onAlternative: ((String) -> Void)?
     private(set) var issueID: UUID?
 
-    private let marker = ShapeMarkView(kind: .grammar, side: 14)
-    private let kindLabel = UILabel()
+    private let chip = JobChipView()
     private let contextLabel = UILabel()
     private let reasonLabel = UILabel()
     private let failureLabel = UILabel()
@@ -595,7 +594,6 @@ final class IssueCardView: UIView {
         layer.cornerRadius = ReviewPanel.cardRadius
         translatesAutoresizingMaskIntoConstraints = true
 
-        kindLabel.font = .preferredFont(forTextStyle: .headline)
         contextLabel.font = .preferredFont(forTextStyle: .body)
         contextLabel.numberOfLines = 3
         contextLabel.lineBreakMode = .byTruncatingHead
@@ -605,13 +603,14 @@ final class IssueCardView: UIView {
         failureLabel.font = .preferredFont(forTextStyle: .footnote)
         failureLabel.textColor = IssueStyle.ink(.spelling)
         failureLabel.numberOfLines = 2
-        for label in [kindLabel, contextLabel, reasonLabel, failureLabel] { label.adjustsFontForContentSizeCategory = true }
+        for label in [contextLabel, reasonLabel, failureLabel] { label.adjustsFontForContentSizeCategory = true }
         // VoiceOver reads kind, sentence, fix and reason as one element (the sentence); the buttons stay reachable.
-        kindLabel.isAccessibilityElement = false
         reasonLabel.isAccessibilityElement = false
 
-        let title = UIStackView(arrangedSubviews: [marker, kindLabel])
-        title.spacing = 8
+        // The chip keeps its own width; the spacer takes the rest of the row.
+        let chipSpacer = UIView()
+        chipSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let title = UIStackView(arrangedSubviews: [chip, chipSpacer])
         title.alignment = .center
         buildAlternatives()
 
@@ -655,9 +654,7 @@ final class IssueCardView: UIView {
 
     func configure(_ card: ReviewCard, applying: Bool) {
         issueID = card.id
-        marker.kind = card.kind
-        kindLabel.text = IssueStyle.title(card.kind)
-        kindLabel.textColor = IssueStyle.ink(card.kind)
+        chip.kind = card.kind
         contextLabel.attributedText = Self.attributed(card)
 
         // Other fixes take the reason's line for spelling: "Did you mean to spell …?" adds nothing to a list of words.
@@ -749,7 +746,11 @@ final class IssueCardView: UIView {
         if let replacement = card.replacement {
             result.append(NSAttributedString(string: card.context.wrong, attributes: [.font: body, .foregroundColor: ink, .strikethroughStyle: NSUnderlineStyle.single.rawValue]))
             if !replacement.isEmpty {
-                result.append(NSAttributedString(string: " " + replacement, attributes: [.font: bold, .foregroundColor: UIColor.label]))
+                // The fix on a soft fill of the kind's colour, thin spaces inside so the fill doesn't hug the glyphs.
+                result.append(NSAttributedString(string: " ", attributes: [.font: body]))
+                result.append(NSAttributedString(string: "\u{2009}" + replacement + "\u{2009}", attributes: [
+                    .font: bold, .foregroundColor: UIColor.label, .backgroundColor: IssueStyle.tint(card.kind)
+                ]))
             }
         } else {
             result.append(NSAttributedString(string: card.context.wrong, attributes: [.font: bold, .foregroundColor: ink, .underlineStyle: NSUnderlineStyle.single.rawValue]))

@@ -107,27 +107,23 @@ struct SuggestionCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            // The job colour lives in the bar; text stays full contrast (the audit failed red caption text).
-            Capsule().fill(Color(suggestion.job.color)).frame(width: 4)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(suggestion.job.rawValue).font(.footnote.weight(.semibold))
-                if let replacement = suggestion.replacement {
-                    (Text(suggestion.original).strikethrough() + Text("  →  ") + Text(replacement).bold())
-                        .font(.callout).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                } else {
-                    Text(suggestion.title).font(.callout.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                }
-                Text(suggestion.explanation).font(.footnote).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { buttons }
-                    VStack(alignment: .leading, spacing: 8) { buttons }
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            JobChip(job: suggestion.job)
+            if suggestion.replacement != nil {
+                SwapLine(suggestion: suggestion)
+            } else {
+                Text(suggestion.title).font(.callout.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            }
+            // Full label colour: secondary grey on this card is about 3:1 and fails the contrast audit.
+            Text(suggestion.explanation)
+                .font(.footnote)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(alignment: .leading, spacing: 8) { buttons }
             }
         }
         .padding(12)
-        // The colour bar would otherwise grow to fill all the height it is offered.
         .fixedSize(horizontal: false, vertical: true)
         .containerRelativeFrame(.horizontal) { available, _ in
             typeSize.isAccessibilitySize ? available - 32 : min(width, available - 32)
@@ -136,14 +132,16 @@ struct SuggestionCard: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        if suggestion.replacement != nil {
-            Button("Accept", action: apply)
-                .buttonStyle(.borderedProminent)
-                .tint(Color(uiColor: .simpleAccent))   // the fill shade: white text on it is 5.3:1
+        if let replacement = suggestion.replacement {
+            Button(replacement.isEmpty ? "Remove" : "Accept", action: apply)
+                .buttonStyle(FilledButtonStyle(color: suggestion.job.color))
+                .accessibilityLabel(replacement.isEmpty ? "Remove “\(suggestion.original)”" : "Replace “\(suggestion.original)” with “\(replacement)”")
         }
         Button("Ignore", action: ignore)
             .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
             .tint(.primary)
+            .frame(minHeight: 44)
     }
 }
 

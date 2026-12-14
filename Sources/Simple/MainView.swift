@@ -224,7 +224,9 @@ private struct SuggestionsInspector: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScoreCard(analysis: model.analysis, count: model.suggestions.count,
-                          language: { _ = model.languageRevision; return model.language.label }())
+                          language: { _ = model.languageRevision; return model.language.label }(),
+                          fixable: model.suggestions.filter { $0.replacement != nil }.count,
+                          acceptAll: model.applyAll)
                 if model.suggestions.isEmpty {
                     VStack(spacing: 8) {
                         KindShapes()
@@ -252,8 +254,26 @@ private struct ScoreCard: View {
     let analysis: WritingAnalysis
     let count: Int
     let language: String
+    /// How many suggestions have a fix "Accept All" can put in.
+    let fixable: Int
+    let acceptAll: () -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            summary
+            if fixable > 1 {
+                Button("Accept All \(fixable)", action: acceptAll)
+                    .buttonStyle(FilledButtonStyle(color: .simpleAccent))
+                    .help("Put every suggested fix into your text")
+                    .accessibilityLabel("Accept all \(fixable) fixes")
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: SimpleRadius.card))
+    }
+
+    private var summary: some View {
         HStack(spacing: 16) {
             Gauge(value: Double(analysis.readability), in: 0...100) {
                 Text("Score")
@@ -269,9 +289,6 @@ private struct ScoreCard: View {
                 Text(language).font(.callout).foregroundStyle(.secondary)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: SimpleRadius.card))
     }
 
     private var scoreColor: Color {
@@ -279,7 +296,8 @@ private struct ScoreCard: View {
     }
 }
 
-/// One suggestion: its job's shape and name, the change, why, and Accept / Ignore.
+/// One suggestion: its job as a chip, the change as before → after (or its title when there is no fix), why,
+/// then Ignore and Accept on a button in the job's colour.
 private struct MacSuggestionCard: View {
     let suggestion: WritingSuggestion
     let apply: () -> Void
@@ -287,26 +305,27 @@ private struct MacSuggestionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                KindMark(job: Job(suggestion))
-                Text(Job(suggestion).title).font(.headline)
-            }
-            if let replacement = suggestion.replacement {
-                (Text(suggestion.original).strikethrough() + Text("  →  ") + Text(replacement.isEmpty ? "(remove)" : replacement).bold())
-                    .font(.body)
+            JobChip(job: suggestion.job)
+            if suggestion.replacement != nil {
+                SwapLine(suggestion: suggestion, font: .body)
             } else {
                 Text(suggestion.title).font(.body.weight(.semibold))
             }
-            Text(suggestion.explanation).font(.callout)
-            HStack(spacing: 8) {
-                if suggestion.replacement != nil {
-                    Button("Accept", action: apply)
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color(nsColor: .simpleAccent))
-                }
+            Text(suggestion.explanation)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 16) {
+                Spacer(minLength: 0)
                 Button("Ignore", action: ignore)
+                    .buttonStyle(.borderless)
+                    .font(.callout)
+                if let replacement = suggestion.replacement {
+                    Button("Accept", action: apply)
+                        .buttonStyle(FilledButtonStyle(color: suggestion.job.color))
+                        .accessibilityLabel(replacement.isEmpty ? "Remove “\(suggestion.original)”" : "Replace “\(suggestion.original)” with “\(replacement)”")
+                }
             }
-            .controlSize(.regular)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

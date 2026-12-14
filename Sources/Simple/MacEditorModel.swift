@@ -97,6 +97,25 @@ final class MacEditorModel {
         text = ns.replacingCharacters(in: suggestion.range, with: replacement)
     }
 
+    /// Applies every suggestion that has a fix in one edit, so the document is checked again once.
+    func applyAll() {
+        text = Self.applyingAll(suggestions, to: text)
+    }
+
+    /// `text` with every fix put in, last first so the earlier ranges stay valid. A fix whose words changed,
+    /// or that overlaps one already made, is left out.
+    nonisolated static func applyingAll(_ suggestions: [WritingSuggestion], to text: String) -> String {
+        let edited = NSMutableString(string: text)
+        var limit = edited.length
+        for suggestion in suggestions.sorted(by: { $0.range.location > $1.range.location }) {
+            guard let replacement = suggestion.replacement, NSMaxRange(suggestion.range) <= limit,
+                  edited.substring(with: suggestion.range) == suggestion.original else { continue }
+            edited.replaceCharacters(in: suggestion.range, with: replacement)
+            limit = suggestion.range.location
+        }
+        return edited as String
+    }
+
     func ignore(_ suggestion: WritingSuggestion) {
         ignored.insert(suggestion.ignoreKey)
         suggestions.removeAll { $0.ignoreKey == suggestion.ignoreKey }

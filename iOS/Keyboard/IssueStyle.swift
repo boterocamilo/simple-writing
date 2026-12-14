@@ -33,6 +33,11 @@ enum IssueStyle {
 
     static let onButton = UIColor(white: 1, alpha: 1)
 
+    /// A soft fill of the kind's colour, behind its chip and its fix.
+    static func tint(_ kind: IssueKind) -> UIColor {
+        UIColor { shape(kind).withAlphaComponent($0.userInterfaceStyle == .dark ? 0.28 : 0.16) }
+    }
+
     static func title(_ kind: IssueKind) -> String { kind.rawValue }
 
     static func spoken(_ kind: IssueKind) -> String {
@@ -100,6 +105,56 @@ final class ShapeMarkView: UIView {
     override func draw(_ rect: CGRect) {
         IssueStyle.shape(kind).setFill()
         IssueStyle.path(kind, in: bounds).fill()
+    }
+}
+
+/// The kind's shape and name on a soft capsule of its colour. The name stays in label colour: the kind's
+/// own colour on its tint would fall under 4.5:1.
+final class JobChipView: UIView {
+    var kind: IssueKind = .grammar { didSet { update() } }
+    private let marker = ShapeMarkView(kind: .grammar, side: 8)
+    private let label = UILabel()
+
+    init() {
+        super.init(frame: .zero)
+        label.font = .preferredFont(forTextStyle: .footnote).withTraits(.traitBold)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        let stack = UIStackView(arrangedSubviews: [marker, label])
+        stack.spacing = 4
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
+        ])
+        setContentHuggingPriority(.required, for: .horizontal)
+        isAccessibilityElement = false   // the card's sentence speaks the kind
+        update()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2   // a capsule
+    }
+
+    private func update() {
+        marker.kind = kind
+        label.text = IssueStyle.title(kind)
+        backgroundColor = IssueStyle.tint(kind)
+    }
+}
+
+private extension UIFont {
+    /// The same text style with `traits` added, still scaling with Dynamic Type.
+    func withTraits(_ traits: UIFontDescriptor.SymbolicTraits) -> UIFont {
+        guard let descriptor = fontDescriptor.withSymbolicTraits(fontDescriptor.symbolicTraits.union(traits)) else { return self }
+        return UIFont(descriptor: descriptor, size: 0)
     }
 }
 
