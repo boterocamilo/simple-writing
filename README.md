@@ -183,9 +183,6 @@ every iOS screen, in light, dark and the largest text size.
 `SIMPLE_SCREENSHOTS=1 swift test --filter ScreenshotTests` draws the Mac window to `build/screenshots`.
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The `windows/` folder is Nogrammerly's Windows version, carried over unchanged. Simple doesn't
-build or ship it.
-
 ## Built with open source
 
 Simple stands on these projects. Thank you to everyone who builds and maintains them.

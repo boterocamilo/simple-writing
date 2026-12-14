@@ -19,7 +19,7 @@ body:
     id: platform
     attributes:
       label: Platform
-      options: ["Mac", "Windows", "iPhone or iPad"]
+      options: ["Mac", "iPhone or iPad"]
     validations:
       required: true
   - type: input

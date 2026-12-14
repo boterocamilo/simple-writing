@@ -32,17 +32,6 @@ Legend: ✅ works · ⚠️ works with a workaround or partly · ❌ doesn't wor
 
 If underlines are missing but the field button shows a count, the app reports its text but not where the text is on screen. You can still apply every suggestion from the field button or the ✦ menu-bar icon.
 
-## 🪟 Windows
-
-| App | Underlines | Replace | Rewrite | Notes | Source |
-|---|---|---|---|---|---|
-| Notepad | ⚠️ | ✅ | ❓ | A live UI Automation test in CI reads the text, finds where it is on screen and replaces it. It doesn't check the drawn underlines. Rewrite uses Phi Silica on a Copilot+ PC and built-in rules otherwise; neither is confirmed in Notepad yet. | CI |
-| WordCraft | ❌ | ❌ | ❌ | | [Discussion #4](https://github.com/gaurabh-pei/nogrammerly/discussions/4) |
-| Microsoft Teams | ❓ | ❓ | ❓ | Help wanted: [#22](https://github.com/gaurabh-pei/nogrammerly/issues/22) | |
-| Outlook (new and classic) | ❓ | ❓ | ❓ | Help wanted: [#22](https://github.com/gaurabh-pei/nogrammerly/issues/22) | |
-| Word | ❓ | ❓ | ❓ | Help wanted: [#22](https://github.com/gaurabh-pei/nogrammerly/issues/22) | |
-| Slack | ❓ | ❓ | ❓ | Help wanted: [#22](https://github.com/gaurabh-pei/nogrammerly/issues/22) | |
-
 ## 📱 iPhone and iPad
 
 The keyboard works in any app that allows third-party keyboards. iOS always switches to the system keyboard for password and phone-number fields, and some apps block third-party keyboards altogether.
