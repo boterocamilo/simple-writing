@@ -47,6 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             MainActor.assumeIsolated { self?.applyAppearance() }
         }
         NSApp.mainMenu = makeMainMenu()
+        NotificationCenter.default.addObserver(forName: AppPreferences.shortcutsDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { NSApp.mainMenu = self?.makeMainMenu() }
+        }
         AIWriter.prewarm()
         if let harper = Harper.shared { DispatchQueue.global(qos: .userInitiated).async { harper.start(timeout: 5) } }
         NotificationCenter.default.addObserver(forName: HarperEngine.statusDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -202,7 +205,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleLaunchAtLogin) { menuItem.state = LaunchAtLogin.isEnabled ? .on : .off }
+        if menuItem.action == #selector(performShortcut(_:)) {
+            return model.isShown && window.isKeyWindow && !model.suggestions.isEmpty
+        }
         return true
+    }
+
+    @objc private func performShortcut(_ sender: NSMenuItem) {
+        guard let shortcut = SuggestionShortcut(rawValue: UInt32(sender.tag)) else { return }
+        model.perform(shortcut)
     }
 
     private func makeMainMenu() -> NSMenu {
@@ -228,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         appItems.append(item("Setup Guide…", #selector(showSetup), target: self))
         #endif
         appItems += [
-            item("Launch at Login", #selector(toggleLaunchAtLogin), target: self),
+            item("Open at Login", #selector(toggleLaunchAtLogin), target: self),
             item("Open-Source Licences", #selector(showLicences), target: self),
             .separator(),
             item("Hide Simple", #selector(NSApplication.hide(_:)), "h"),
@@ -249,6 +260,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a")
         ])
+        let modifiers = AppPreferences().shortcutModifiers
+        submenu("Suggestions", SuggestionShortcut.allCases.map { shortcut in
+            let entry = item(shortcut.title, #selector(performShortcut(_:)), modifiers == .off ? "" : shortcut.menuKey, modifiers.flags, target: self)
+            entry.tag = Int(shortcut.rawValue)
+            return entry
+        })
         submenu("View", [
             item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control])
         ])

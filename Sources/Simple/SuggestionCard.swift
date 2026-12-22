@@ -12,6 +12,17 @@ struct SuggestionCardActions {
     var close: () -> Void
     var previous: (() -> Void)? = nil
     var next: (() -> Void)? = nil
+    /// Language, rewrite, translate and the settings for this app; nil hides the button.
+    var more: (() -> Void)? = nil
+}
+
+/// What the card is doing with its fix.
+enum SuggestionCardState: Equatable {
+    case ready
+    /// The fix was sent to the other app; the card waits for the text to change, then shows the next suggestion.
+    case applying
+    /// The app did not take the fix; the message says what to do instead.
+    case failed(String)
 }
 
 /// Where the card's suggestion sits among the suggestions on screen, in reading order.
@@ -22,24 +33,34 @@ struct SuggestionCardPosition {
 
 /// The card that opens when you click an underlined word in another app: the job as a chip, the change as
 /// before → after, why, then Ignore, Add to Dictionary and the fix on a button in the job's colour. The footer
-/// says the check ran on this Mac and holds Rewrite and the way to the previous and next suggestion.
+/// says the check ran on this Mac and holds Rewrite, the way to the previous and next suggestion, and More.
+/// After a fix the card moves on to the next suggestion and closes when none are left.
 /// Right-click still opens the same choices as a menu. Always drawn light (a white card), whatever the
 /// system appearance.
 struct SuggestionCardView: View {
     let suggestion: WritingSuggestion
     let actions: SuggestionCardActions
     var position: SuggestionCardPosition? = nil
+    var state: SuggestionCardState = .ready
+    /// Named in the tooltips.
+    var shortcuts = AppPreferences().shortcutModifiers
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
             VStack(alignment: .leading, spacing: 8) {
-                Text(suggestion.title).font(.headline)
+                Text(suggestion.displayTitle).font(.headline)
                 SwapLine(suggestion: suggestion)
-                Text(suggestion.explanation)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if case .failed(let message) = state {
+                    Text(message)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let explanation = suggestion.displayExplanation {
+                    Text(explanation)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             actionRow
             Divider()
@@ -47,10 +68,7 @@ struct SuggestionCardView: View {
         }
         .padding(16)
         .frame(width: 360)
-        // Always a white card with dark text, in Light and Dark mode alike (the panel is drawn in the
-        // light appearance, so every semantic colour inside keeps its contrast on white).
-        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: SimpleRadius.card))
-        .environment(\.colorScheme, .light)
+        .floatingCardSurface()
     }
 
     private var header: some View {
@@ -60,32 +78,31 @@ struct SuggestionCardView: View {
             if let position, position.jobs.count > 1 {
                 SuggestionDots(jobs: position.jobs, index: position.index)
             }
-            Button(action: actions.close) {
-                Image(systemName: "xmark")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(.fill.tertiary, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close")
+            CloseButton(action: actions.close)
         }
     }
 
     private var actionRow: some View {
         HStack(spacing: 16) {
             Button("Ignore", action: actions.ignore)
+                .help(shortcuts.tip("Leave it as it is", .ignore))
             if suggestion.isSpelling {
                 Button("Add to Dictionary", action: actions.learn)
             }
             Spacer(minLength: 8)
-            if let replacement = suggestion.replacement {
-                Button(replacement.isEmpty ? "Remove" : "Replace", action: actions.apply)
-                    .buttonStyle(FilledButtonStyle(color: suggestion.job.color))
-                    .help("Put this into your text")
-                    .accessibilityLabel(replacement.isEmpty ? "Remove “\(suggestion.original)”" : "Replace “\(suggestion.original)” with “\(replacement)”")
+            if case .failed = state, let replacement = suggestion.replacement, !replacement.isEmpty {
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(replacement, forType: .string)
+                    actions.close()
+                }
+                .buttonStyle(FilledButtonStyle(color: suggestion.job.color))
+                .accessibilityLabel("Copy “\(replacement)”")
+            } else {
+                AcceptButton(suggestion: suggestion, tip: shortcuts.tip("Put this into your text", .accept), action: actions.apply)
             }
         }
+        .disabled(state == .applying)
         .buttonStyle(.borderless)
         .font(.callout)
         .lineLimit(1)
@@ -105,17 +122,21 @@ struct SuggestionCardView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .accessibilityLabel("Rewrite the sentence")
-            if position.map({ $0.jobs.count > 1 }) == true {
-                HStack(spacing: 4) {
-                    step("chevron.left", label: "Previous suggestion", action: actions.previous)
-                    step("chevron.right", label: "Next suggestion", action: actions.next)
+            HStack(spacing: 4) {
+                if position.map({ $0.jobs.count > 1 }) == true {
+                    step("chevron.left", label: "Previous suggestion", tip: shortcuts.tip("Previous suggestion", .previous), action: actions.previous)
+                    step("chevron.right", label: "Next suggestion", tip: shortcuts.tip("Next suggestion", .next), action: actions.next)
+                }
+                if actions.more != nil {
+                    step("ellipsis", label: "More: language, rewrite, translate", action: actions.more)
                 }
             }
         }
         .foregroundStyle(.secondary)
+        .disabled(state == .applying)
     }
 
-    private func step(_ symbol: String, label: String, action: (() -> Void)?) -> some View {
+    private func step(_ symbol: String, label: String, tip: String? = nil, action: (() -> Void)?) -> some View {
         Button { action?() } label: {
             Image(systemName: symbol)
                 .font(.caption.weight(.bold))
@@ -126,21 +147,28 @@ struct SuggestionCardView: View {
         .buttonStyle(.plain)
         .disabled(action == nil)
         .opacity(action == nil ? 0.35 : 1)
+        .help(tip ?? label)
         .accessibilityLabel(label)
     }
 }
 
-/// Clicks reach the card's buttons even though the card never becomes key (the other app keeps focus).
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-/// A floating panel that shows `SuggestionCardView` under (or above) the clicked word.
-/// It never takes focus, so the other app keeps its cursor while the card is open.
+/// A floating panel that shows `SuggestionCardView` under (or above) the clicked word, or by the field button.
+/// It never takes focus, so the other app keeps its cursor while the card is open. Escape closes it.
 @MainActor
 final class SuggestionCardPanel: NSPanel {
+    /// What the card is attached to, in AppKit screen coordinates. By the field button it stays put from one
+    /// suggestion to the next, so the Accept button stays under the pointer.
+    enum Anchor: Equatable {
+        case word(NSRect)
+        case button(NSRect)
+    }
+
     /// Which finding the card shows, by place and text (ids change whenever the field is checked again).
     private(set) var suggestionKey: String?
+    /// Escape was pressed while the card was open.
+    var onEscape: () -> Void = {}
+    private var host: CardHostingView<SuggestionCardView>?
+    private var escapeMonitor: Any?
 
     static func key(for suggestion: WritingSuggestion) -> String {
         "\(suggestion.range.location):\(suggestion.range.length):\(suggestion.title):\(suggestion.original)"
@@ -161,27 +189,62 @@ final class SuggestionCardPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    /// `word` is in AppKit screen coordinates.
-    func show(_ suggestion: WritingSuggestion, near word: NSRect, actions: SuggestionCardActions, position: SuggestionCardPosition? = nil) {
-        suggestionKey = Self.key(for: suggestion)
-        let host = FirstMouseHostingView(rootView: SuggestionCardView(suggestion: suggestion, actions: actions, position: position))
-        host.appearance = NSAppearance(named: .aqua)
+    func show(_ suggestion: WritingSuggestion, at anchor: Anchor, actions: SuggestionCardActions,
+              position: SuggestionCardPosition? = nil, state: SuggestionCardState = .ready) {
+        let key = Self.key(for: suggestion)
+        let isNew = key != suggestionKey || !isVisible
+        suggestionKey = key
+        let view = SuggestionCardView(suggestion: suggestion, actions: actions, position: position, state: state)
+        let host: CardHostingView<SuggestionCardView>
+        if let existing = self.host {
+            existing.rootView = view   // the same view, so a card that moves on never flashes
+            host = existing
+        } else {
+            host = CardHostingView(rootView: view)
+            host.appearance = NSAppearance(named: .aqua)
+            contentView = host
+            self.host = host
+        }
+        host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
-        host.frame = NSRect(origin: .zero, size: size)
-        contentView = host
-        setContentSize(size)
-        let visible = NSScreen.screens.first(where: { $0.frame.intersects(word) })?.visibleFrame ?? word
-        var origin = NSPoint(x: word.minX - 12, y: word.minY - size.height - 8)
-        if origin.y < visible.minY { origin.y = word.maxY + 8 }
+        setFrame(NSRect(origin: Self.origin(for: size, at: anchor), size: size), display: true)
+        invalidateShadow()
+        orderFrontRegardless()
+        if isNew { NSAccessibility.post(element: host, notification: .layoutChanged) }
+        if escapeMonitor == nil {
+            escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                MainActor.assumeIsolated { if event.keyCode == 53 { self?.onEscape() } }
+            }
+        }
+    }
+
+    private static func origin(for size: NSSize, at anchor: Anchor) -> NSPoint {
+        let target = switch anchor { case .word(let rect), .button(let rect): rect }
+        let visible = NSScreen.screens.first(where: { $0.frame.intersects(target) })?.visibleFrame ?? target
+        return origin(for: size, at: anchor, visible: visible)
+    }
+
+    /// Under a word, above it when there is no room below; above the button, below it when there is no room above.
+    /// Always whole on `visible`.
+    static func origin(for size: NSSize, at anchor: Anchor, visible: NSRect) -> NSPoint {
+        var origin: NSPoint
+        switch anchor {
+        case .word(let word):
+            origin = NSPoint(x: word.minX - 12, y: word.minY - size.height - 8)
+            if origin.y < visible.minY { origin.y = word.maxY + 8 }
+        case .button(let button):
+            origin = NSPoint(x: button.maxX - size.width, y: button.maxY + 8)
+            if origin.y + size.height > visible.maxY { origin.y = button.minY - size.height - 8 }
+        }
         origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - size.width - 8)
         origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - size.height - 8)
-        setFrameOrigin(origin)
-        orderFrontRegardless()
-        NSAccessibility.post(element: host, notification: .layoutChanged)
+        return origin
     }
 
     func dismiss() {
         suggestionKey = nil
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        escapeMonitor = nil
         orderOut(nil)
     }
 }

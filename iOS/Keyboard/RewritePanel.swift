@@ -24,11 +24,12 @@ final class RewritePanel: UIView {
 
         text.isEditable = false
         for edge in [text.topEdgeEffect, text.bottomEdgeEffect, text.leftEdgeEffect, text.rightEdgeEffect] { edge.isHidden = true }
-        text.font = .systemFont(ofSize: 15)
+        text.font = .preferredFont(forTextStyle: .callout)
+        text.adjustsFontForContentSizeCategory = true
         text.textColor = .label
         text.backgroundColor = .secondarySystemBackground
         text.layer.cornerRadius = 8
-        text.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
+        text.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         spinner.hidesWhenStopped = true
 
         var close = UIButton.Configuration.bordered()
@@ -37,10 +38,10 @@ final class RewritePanel: UIView {
         closeButton.accessibilityLabel = "Back to keyboard"
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
         retry.configuration?.image = UIImage(systemName: "arrow.clockwise")
-        retry.accessibilityLabel = "Try again"
+        retry.accessibilityLabel = "Try Again"
         retry.addAction(UIAction { [weak self] _ in self?.onRetry?() }, for: .touchUpInside)
         accept.configuration?.title = "Replace"
-        accept.configuration?.baseBackgroundColor = .simpleAccent
+        accept.configuration?.baseBackgroundColor = IssueStyle.accentFill
         accept.addAction(UIAction { [weak self] _ in self?.onAccept?() }, for: .touchUpInside)
 
         let buttons = UIStackView(arrangedSubviews: [closeButton, retry, UIView(), accept])
@@ -55,8 +56,8 @@ final class RewritePanel: UIView {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             spinner.centerXAnchor.constraint(equalTo: text.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: text.centerYAnchor)
         ])

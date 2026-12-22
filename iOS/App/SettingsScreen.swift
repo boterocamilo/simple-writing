@@ -53,14 +53,14 @@ struct SettingsScreen: View {
                     // contrast audit on iPad (the same fix as the Languages note).
                     Text(AIWriter.isAvailable
                          ? "Grammar, clarity and tone checks use Apple's on-device model."
-                         : "Turn on Apple Intelligence in Settings for grammar and tone checks. Spelling works without it.")
+                         : "Turn on Apple Intelligence in Settings for deeper grammar, clarity and tone checks. Spelling and style checks work without it.")
                         .font(.footnote)
                 } header: {
                     Text("Writing")
                 }
 
                 Section {
-                    SettingsLabel("Everything runs on this iPhone", symbol: "lock.shield", color: .systemTeal)
+                    Label { Text("Everything runs on \(UIDevice.thisDevice)") } icon: { PrivacyMark() }
                     Text("Checking and translation never leave the device. The only network use is downloading a language for translation, and Simple asks first.")
                         .font(.footnote)
                 } header: {
@@ -171,26 +171,14 @@ private struct MiniScreen: View {
             Capsule().fill(line).frame(height: 16)
             Spacer(minLength: 4)
             HStack(spacing: 4) {
-                Circle().fill(Color(uiColor: .systemRed)).frame(width: 8, height: 8)
-                Rectangle().fill(Color(uiColor: .systemBlue)).frame(width: 8, height: 8)
-                Triangle().fill(Color(uiColor: .systemGreen)).frame(width: 8, height: 8)
+                JobShape(job: .spelling).frame(width: 8, height: 8)
+                JobShape(job: .grammar).frame(width: 8, height: 8)
+                JobShape(job: .style).frame(width: 8, height: 8)
             }
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(background, in: .rect(cornerRadius: corners ? SimpleRadius.card : 0))
         .accessibilityHidden(true)
-    }
-}
-
-/// Style's green triangle.
-struct Triangle: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.closeSubpath()
-        return path
     }
 }

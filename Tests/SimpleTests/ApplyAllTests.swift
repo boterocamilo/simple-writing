@@ -13,7 +13,7 @@ struct ApplyAllTests {
     @Test func appliesEveryFixWhateverTheOrder() {
         let text = "We utilize it in order to recieve more."
         let fixes = [fix("utilize", "use", at: 3), fix("recieve", "receive", at: 26), fix("in order to", "to", at: 14)]
-        #expect(MacEditorModel.applyingAll(fixes, to: text) == "We use it to receive more.")
+        #expect(SuggestionCarry.applyingAll(fixes, to: text) == "We use it to receive more.")
     }
 
     @Test func skipsAdviceStaleAndOverlappingFixes() {
@@ -25,10 +25,10 @@ struct ApplyAllTests {
                                                     // earlier waits for the next check
             fix("wrks", "works", at: 21),           // the words there changed
         ]
-        #expect(MacEditorModel.applyingAll(fixes, to: text) == "I think the this plan works.")
+        #expect(SuggestionCarry.applyingAll(fixes, to: text) == "I think the this plan works.")
     }
 
     @Test func removesWordsWithAnEmptyFix() {
-        #expect(MacEditorModel.applyingAll([fix("very ", "", at: 3)], to: "Is very good") == "Is good")
+        #expect(SuggestionCarry.applyingAll([fix("very ", "", at: 3)], to: "Is very good") == "Is good")
     }
 }

@@ -18,7 +18,7 @@ struct JobChip: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Color(job.color).opacity(0.16), in: Capsule())
+        .background(Color(uiColor: job.tint), in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }
@@ -47,6 +47,18 @@ private struct JobTriangle: Shape {
         path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
         path.closeSubpath()
         return path
+    }
+}
+
+/// The three shapes, for "nothing found".
+struct JobShapes: View {
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 12
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach([WritingSuggestion.Job.spelling, .grammar, .style], id: \.self) { JobShape(job: $0).frame(width: side, height: side) }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -89,7 +101,7 @@ struct SwapLine: View {
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color(suggestion.job.color).opacity(0.16), in: RoundedRectangle(cornerRadius: SimpleRadius.control))
+                .background(Color(uiColor: suggestion.job.tint), in: RoundedRectangle(cornerRadius: SimpleRadius.control))
         }
     }
 }

@@ -31,6 +31,7 @@
 		95B0D718A597ACFADC167BBE /* SimpleCore in Frameworks */ = {isa = PBXBuildFile; productRef = 863F01A221D86189C27127FB /* SimpleCore */; };
 		A0E2D9345DE8733AFEC20503 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BEE30F02C8C9FAABF81627A /* KeyboardViewController.swift */; };
 		A58BFDD711B0F50A24BC6EFE /* SimpleCore in Frameworks */ = {isa = PBXBuildFile; productRef = 707D92849FD33F3D991BCB73 /* SimpleCore */; };
+		B651287ECFE3F4DE9B4DB17E /* DeviceMarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB51ABA2B187C9B26FB98E91 /* DeviceMarks.swift */; };
 		B6B852C572FB20961B2F6B20 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83EB0027DD183EB0CAB40EAE /* SettingsScreen.swift */; };
 		BAC54C945B27C6CCB2A1C631 /* TranslateScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B01BFFC86ACA5BB2A3E01188 /* TranslateScreen.swift */; };
 		BACF180841B5448AF299273C /* SuggestionParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D57073CFACDAEC3FD7B9CF9A /* SuggestionParts.swift */; };
@@ -43,6 +44,7 @@
 		DC19C68297D9D1E90EF41F15 /* KeyboardChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6D625C52AB389AA70F899B /* KeyboardChecker.swift */; };
 		DD78307E15A2D9D2D963EB2D /* KeyboardUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 239FB26A23B74B97CEA7F325 /* KeyboardUITests.swift */; };
 		F706A7EF40C1C3196D0F9814 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882EE52A3087CC3CD06955B3 /* ShareViewController.swift */; };
+		FF98BA7DFA53CD7279420609 /* DeviceMarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB51ABA2B187C9B26FB98E91 /* DeviceMarks.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -109,6 +111,7 @@
 		B085964268F6233FFAB68DA4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B0F2C31756570A0A3782341C /* Idiomatic */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Idiomatic; path = ..; sourceTree = SOURCE_ROOT; };
 		B5BF0A7947030CCCC1DE3F1C /* LanguageBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageBar.swift; sourceTree = "<group>"; };
+		BB51ABA2B187C9B26FB98E91 /* DeviceMarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceMarks.swift; sourceTree = "<group>"; };
 		C0F05780001036D2F2364474 /* SimpleShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SimpleShare.entitlements; sourceTree = "<group>"; };
 		C4ACD666E02CB244CF216C11 /* SuggestionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionBar.swift; sourceTree = "<group>"; };
 		C9E044601DFBFDB1425119D1 /* AccessibilityAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityAuditTests.swift; sourceTree = "<group>"; };
@@ -175,6 +178,7 @@
 			isa = PBXGroup;
 			children = (
 				050F5AD622110B15F7B15E7C /* BarButton.swift */,
+				BB51ABA2B187C9B26FB98E91 /* DeviceMarks.swift */,
 				B5BF0A7947030CCCC1DE3F1C /* LanguageBar.swift */,
 				9B266AA31539CC9033B69312 /* TranslateView.swift */,
 			);
@@ -431,6 +435,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				400942513227239BA356B7C5 /* BarButton.swift in Sources */,
+				B651287ECFE3F4DE9B4DB17E /* DeviceMarks.swift in Sources */,
 				CD196666D0F94BB3A2F9DE6B /* LanguageBar.swift in Sources */,
 				F706A7EF40C1C3196D0F9814 /* ShareViewController.swift in Sources */,
 				57E78C7681707B7C98E30A26 /* TranslateView.swift in Sources */,
@@ -443,6 +448,7 @@
 			files = (
 				207E7CDA4BACCBBCD0DB3093 /* AppTranslator.swift in Sources */,
 				2E813C47894546A403740C56 /* BarButton.swift in Sources */,
+				FF98BA7DFA53CD7279420609 /* DeviceMarks.swift in Sources */,
 				14392BE447666CC5EFEC044D /* EditorModel.swift in Sources */,
 				78D553307964BCF8FDE71A03 /* EditorScreen.swift in Sources */,
 				143FE3206AC945E9F96BC34C /* KeyboardSetupScreen.swift in Sources */,

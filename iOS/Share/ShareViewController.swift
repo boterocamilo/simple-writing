@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import SimpleCore
 import SimpleTranslate
 
 /// "Simple" in the share sheet: translates the shared text on the device and offers Copy.
@@ -23,6 +24,7 @@ final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        view.tintColor = .simpleAccentText   // the app's tint, which an extension does not inherit
         Task { [weak self] in
             let text = await Self.sharedText(from: self?.extensionContext?.inputItems as? [NSExtensionItem] ?? [])
             self?.show(text)
@@ -45,7 +47,7 @@ final class ShareViewController: UIViewController {
     private func show(_ text: String?) {
         let content: AnyView
         if let text, text.contains(where: \.isLetter) {
-            let flow = TranslationFlow(original: text, translator: translator, device: "this iPhone")
+            let flow = TranslationFlow(original: text, translator: translator, device: UIDevice.thisDevice)
             self.flow = flow
             content = AnyView(TranslateView(flow: flow, translator: translator, onReplace: nil, onDone: { [weak self] in self?.finish() }))
         } else {

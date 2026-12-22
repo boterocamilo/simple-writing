@@ -111,6 +111,7 @@ private struct Sidebar: View {
 private struct WriteView: View {
     @Bindable var model: MacEditorModel
     @State private var showsInspector = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -119,8 +120,11 @@ private struct WriteView: View {
             } else if let languageNotice = model.languageNotice {
                 NoticeBar(text: languageNotice, close: nil)
             }
-            EditorTextView(text: $model.text, selection: $model.selection, suggestions: model.suggestions)
+            EditorTextView(text: $model.text, selection: $model.selection, suggestions: model.suggestions, current: model.current, steps: model.steps)
         }
+        .onAppear { model.isShown = true }
+        .onDisappear { model.isShown = false }
+        .onChange(of: model.steps) { if model.current != nil { showsInspector = true } }
         .navigationTitle("Document")
         .navigationSubtitle("\(model.analysis.words) words")
         .toolbar {
@@ -136,12 +140,12 @@ private struct WriteView: View {
                     }
                 } label: {
                     if model.rewritingTone != nil {
-                        ProgressView().controlSize(.small)
+                        if reduceMotion { Text("Rewriting…") } else { ProgressView().controlSize(.small).accessibilityLabel("Rewriting") }
                     } else {
                         Label("Rewrite", systemImage: "sparkles")
                     }
                 }
-                .help("Rewrite the document in another tone")
+                .help("Rewrite the selection, or the whole document, in another tone")
                 Button { showsInspector.toggle() } label: {
                     Label("Suggestions", systemImage: "sidebar.trailing")
                 }
@@ -157,7 +161,7 @@ private struct WriteView: View {
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
         }
         .sheet(item: $model.rewrite) { rewrite in
-            RewriteSheet(rewrite: rewrite, accept: { model.accept(rewrite) }, dismiss: { model.rewrite = nil })
+            RewriteSheet(rewrite: rewrite, accept: { model.accept(rewrite) }, retry: { model.retry(rewrite) }, dismiss: { model.rewrite = nil })
         }
         .sheet(item: $model.translation) { translation in
             TranslateSheet(translation: translation,
@@ -204,9 +208,7 @@ private struct NoticeBar: View {
             Text(text).font(.callout)
             Spacer()
             if let close {
-                Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Dismiss")
+                CloseButton(label: "Dismiss", action: close)
             }
         }
         .padding(.horizontal, 16)
@@ -221,6 +223,14 @@ private struct SuggestionsInspector: View {
     let model: MacEditorModel
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list.onChange(of: model.steps) {
+                if let id = model.current?.id { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScoreCard(analysis: model.analysis, count: model.suggestions.count,
@@ -239,9 +249,10 @@ private struct SuggestionsInspector: View {
                     .padding(.top, 24)
                 } else {
                     ForEach(model.suggestions, id: \.id) { suggestion in
-                        MacSuggestionCard(suggestion: suggestion,
+                        MacSuggestionCard(suggestion: suggestion, isCurrent: suggestion.id == model.current?.id,
                                           apply: { model.apply(suggestion) },
-                                          ignore: { model.ignore(suggestion) })
+                                          ignore: { model.ignore(suggestion) },
+                                          learn: { model.learn(suggestion) })
                     }
                 }
             }
@@ -296,40 +307,47 @@ private struct ScoreCard: View {
     }
 }
 
-/// One suggestion: its job as a chip, the change as before → after (or its title when there is no fix), why,
-/// then Ignore and Accept on a button in the job's colour.
+/// One suggestion, laid out like the card over other apps: its job as a chip, what it is, the change as before → after,
+/// why, then Ignore, Add to Dictionary and Accept on a button in the job's colour.
 private struct MacSuggestionCard: View {
     let suggestion: WritingSuggestion
+    /// The keyboard is on it.
+    let isCurrent: Bool
     let apply: () -> Void
     let ignore: () -> Void
+    let learn: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             JobChip(job: suggestion.job)
-            if suggestion.replacement != nil {
-                SwapLine(suggestion: suggestion, font: .body)
-            } else {
-                Text(suggestion.title).font(.body.weight(.semibold))
-            }
-            Text(suggestion.explanation)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 16) {
-                Spacer(minLength: 0)
-                Button("Ignore", action: ignore)
-                    .buttonStyle(.borderless)
+            Text(suggestion.displayTitle).font(.headline)
+            SwapLine(suggestion: suggestion, font: .body)
+            if let explanation = suggestion.displayExplanation {
+                Text(explanation)
                     .font(.callout)
-                if let replacement = suggestion.replacement {
-                    Button("Accept", action: apply)
-                        .buttonStyle(FilledButtonStyle(color: suggestion.job.color))
-                        .accessibilityLabel(replacement.isEmpty ? "Remove “\(suggestion.original)”" : "Replace “\(suggestion.original)” with “\(replacement)”")
-                }
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            HStack(spacing: 12) {
+                Button("Ignore", action: ignore)
+                if suggestion.isSpelling {
+                    Button("Add to Dictionary", action: learn).fixedSize()
+                }
+                Spacer(minLength: 0)
+                AcceptButton(suggestion: suggestion, action: apply)
+            }
+            .buttonStyle(.borderless)
+            .font(.callout)
+            .lineLimit(1)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: SimpleRadius.card))
+        .overlay {
+            if isCurrent { RoundedRectangle(cornerRadius: SimpleRadius.card).strokeBorder(Color(nsColor: suggestion.job.color), lineWidth: 2) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }
 
@@ -386,12 +404,14 @@ struct TriangleShape: Shape {
 
 /// Privacy's teal half-disc.
 struct PrivacyMark: View {
+    var side: CGFloat = 10
+
     var body: some View {
         Circle()
             .trim(from: 0, to: 0.5)
             .fill(Color(nsColor: .systemTeal))
             .rotationEffect(.degrees(180))
-            .frame(width: 10, height: 10)
+            .frame(width: side, height: side)
             .accessibilityHidden(true)
     }
 }
@@ -412,16 +432,58 @@ struct TranslationMarkView: View {
 
 // MARK: - Editor
 
-/// The document editor: an NSTextView with each suggestion underlined in its job's colour.
+/// Draws each suggestion's underline below its words, the same wave, line or dots as over other apps.
+final class MarkingLayoutManager: NSLayoutManager {
+    private var marks: [(range: NSRange, job: Job)] = []
+    /// The words the keyboard is on, tinted.
+    private var current: (range: NSRange, job: Job)?
+
+    func show(_ marks: [(range: NSRange, job: Job)], current: (range: NSRange, job: Job)? = nil) {
+        guard !marks.elementsEqual(self.marks, by: { $0.range == $1.range && $0.job == $1.job })
+                || current?.range != self.current?.range || current?.job != self.current?.job else { return }
+        self.marks = marks
+        self.current = current
+        invalidateDisplay(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
+    }
+
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        guard let current, let container = textContainers.first, let length = textStorage?.length, NSMaxRange(current.range) <= length else { return }
+        let glyphs = glyphRange(forCharacterRange: current.range, actualCharacterRange: nil)
+        guard NSIntersectionRange(glyphs, glyphsToShow).length > 0 else { return }
+        current.job.color.withAlphaComponent(Job.tintOpacity(dark: true)).setFill()
+        enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+            rect.offsetBy(dx: origin.x, dy: origin.y).fill(using: .sourceOver)
+        }
+    }
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        guard let container = textContainers.first, let length = textStorage?.length else { return }
+        for mark in marks where NSMaxRange(mark.range) <= length {
+            let glyphs = glyphRange(forCharacterRange: mark.range, actualCharacterRange: nil)
+            guard NSIntersectionRange(glyphs, glyphsToShow).length > 0 else { continue }
+            enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+                JobUnderline.draw(mark.job, from: rect.minX + origin.x, to: rect.maxX + origin.x, y: rect.maxY + origin.y - 2)
+            }
+        }
+    }
+}
+
+/// The document editor: an NSTextView with each suggestion underlined in its job's colour and pattern.
 struct EditorTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var selection: NSRange
     let suggestions: [WritingSuggestion]
+    /// The suggestion the keyboard is on: tinted, and scrolled to when `steps` changes.
+    var current: WritingSuggestion?
+    var steps = 0
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         scroll.drawsBackground = false
         guard let view = scroll.documentView as? NSTextView else { return scroll }
+        view.textContainer?.replaceLayoutManager(MarkingLayoutManager())
         view.delegate = context.coordinator
         view.font = .preferredFont(forTextStyle: .title3)
         view.isRichText = false
@@ -442,19 +504,11 @@ struct EditorTextView: NSViewRepresentable {
         if view.string != text {
             Self.replaceChanged(in: view, with: text)
         }
-        guard let layout = view.layoutManager, !view.hasMarkedText() else { return }
-        let all = NSRange(location: 0, length: (view.string as NSString).length)
-        layout.removeTemporaryAttribute(.underlineStyle, forCharacterRange: all)
-        layout.removeTemporaryAttribute(.underlineColor, forCharacterRange: all)
-        for suggestion in suggestions where NSMaxRange(suggestion.range) <= all.length {
-            let job = Job(suggestion)
-            let color: NSColor = switch job {
-            case .spelling: .systemRed
-            case .grammar: .systemBlue
-            case .style: .systemGreen
-            }
-            layout.addTemporaryAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: color],
-                                          forCharacterRange: suggestion.range)
+        guard let layout = view.layoutManager as? MarkingLayoutManager, !view.hasMarkedText() else { return }
+        layout.show(suggestions.map { ($0.range, $0.job) }, current: current.map { ($0.range, $0.job) })
+        if steps != context.coordinator.shownSteps {
+            context.coordinator.shownSteps = steps
+            if let range = current?.range, NSMaxRange(range) <= (view.string as NSString).length { view.scrollRangeToVisible(range) }
         }
     }
 
@@ -484,6 +538,7 @@ struct EditorTextView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: EditorTextView
+        var shownSteps = 0
         init(parent: EditorTextView) { self.parent = parent }
 
         func textDidChange(_ notification: Notification) {
@@ -500,16 +555,39 @@ struct EditorTextView: NSViewRepresentable {
 
 // MARK: - Sheets
 
+extension View {
+    /// A window's one prominent action: the accent capsule the floating cards use, on Return.
+    func sheetPrimary() -> some View {
+        buttonStyle(FilledButtonStyle(color: .simpleAccent)).keyboardShortcut(.defaultAction)
+    }
+}
+
+/// Copies `text` and says so.
+struct CopyButton: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+        }
+        .onChange(of: text) { copied = false }
+    }
+}
+
 private struct RewriteSheet: View {
     let rewrite: MacEditorModel.Rewrite
     let accept: () -> Void
+    let retry: () -> Void
     let dismiss: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(Color(nsColor: .simpleAccentText)).accessibilityHidden(true)
-                Text("\(rewrite.tone.rawValue) Rewrite").font(.title3.weight(.semibold))
+                KindMark(job: .style, side: 12)
+                Text("\(rewrite.tone.rawValue) rewrite").font(.headline)
             }
             ScrollView {
                 Text(rewrite.rewritten).font(.body).textSelection(.enabled)
@@ -517,16 +595,11 @@ private struct RewriteSheet: View {
             }
             .frame(minHeight: 120, maxHeight: 320)
             HStack {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(rewrite.rewritten, forType: .string)
-                }
+                CopyButton(text: rewrite.rewritten)
+                Button("Try Again", action: retry)
                 Spacer()
                 Button("Cancel", role: .cancel, action: dismiss).keyboardShortcut(.cancelAction)
-                Button("Replace", action: accept)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .simpleAccent))
+                Button("Replace", action: accept).sheetPrimary()
             }
         }
         .padding(24)
@@ -560,10 +633,7 @@ private struct TranslateSheet: View {
             .frame(minHeight: 140, maxHeight: 360)
             HStack {
                 if case .result(let text) = flow.step {
-                    Button("Copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(text, forType: .string)
-                    }
+                    CopyButton(text: text)
                 }
                 Spacer()
                 Button("Cancel", role: .cancel, action: dismiss).keyboardShortcut(.cancelAction)
@@ -578,14 +648,11 @@ private struct TranslateSheet: View {
     @ViewBuilder private var primaryButton: some View {
         switch flow.step {
         case .consent:
-            Button("Download") { flow.download() }
-                .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(Color(nsColor: .simpleAccent))
+            Button("Download") { flow.download() }.sheetPrimary()
         case .result(let text):
-            Button("Replace") { replace(text) }
-                .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(Color(nsColor: .simpleAccent))
+            Button("Replace") { replace(text) }.sheetPrimary()
         case .failed:
-            Button("Try Again") { flow.start() }
-                .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(Color(nsColor: .simpleAccent))
+            Button("Try Again") { flow.start() }.sheetPrimary()
         default:
             EmptyView()
         }

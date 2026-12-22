@@ -59,7 +59,7 @@ final class SetupModel {
                  isDone: { AXIsProcessTrusted() },
                  actionTitle: "Open Accessibility Settings", action: { [weak self] in self?.requestAccessibility() },
                  secondaryTitle: "Reset & Ask Again", secondaryAction: { [weak self] in self?.resetAccessibility() }),
-            Step(id: 2, title: "Turn on everywhere mode",
+            Step(id: 2, title: "Turn on checking in other apps",
                  detail: "Checks your writing in Slack, Notes, Mail, Zoom, Sublime Text and most other apps. Starts automatically once access is allowed.",
                  symbol: "rectangle.on.rectangle", color: .systemBlue, optional: false,
                  isDone: { [weak self] in self?.assistant.isRunning ?? false },
@@ -71,7 +71,7 @@ final class SetupModel {
                  actionTitle: "Open Apple Intelligence Settings",
                  action: { if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") { NSWorkspace.shared.open(url) } }),
             Step(id: 4, title: "Try it",
-                 detail: "Open TextEdit or Notes and type:  I recieve alot of messages.\nThe mistakes get underlined. Click an underline to see the fix, or right-click it to Replace, Copy, Rewrite or Ignore.",
+                 detail: "Open TextEdit or Notes and type:  I recieve alot of messages.\nThe mistakes get underlined. Click an underline to see the fix, or right-click it for a menu.",
                  symbol: "text.cursor", color: .simpleAccent, optional: true,
                  isDone: { false },
                  actionTitle: "Open TextEdit", action: { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/TextEdit.app")) })
@@ -164,13 +164,21 @@ struct SetupView: View {
                 HowItWorksRow(text: "Underlines show what to fix: red for spelling, blue for grammar, green for style.") {
                     KindShapes(side: 12)
                 }
-                HowItWorksRow(text: "Click an underline to see the fix and why, then Replace, Rewrite or Ignore. Right-click opens the same choices as a menu.") {
+                HowItWorksRow(text: "Click an underline to see the fix and why. Accept or Ignore it and the card goes on to the next one.") {
                     KindMark(job: .grammar, side: 12)
+                }
+                if let accept = AppPreferences().shortcutModifiers.label(.accept) {
+                    HowItWorksRow(text: "Or use the keyboard: \(accept) opens the first suggestion, then accepts it. With ↓ you ignore it, with ← and → you move. Change the keys in Settings.") {
+                        Image(systemName: "keyboard").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                }
+                HowItWorksRow(text: "The round button by the text opens the first suggestion. Drag it if it covers your words: Simple remembers its place in each app. Right-click it for language, rewrite and translate.") {
+                    AppMarkView(side: 5)
                 }
                 HowItWorksRow(text: "Select text in any app to rewrite it as Professional, Friendly, Confident or Concise, or to translate it.") {
                     KindMark(job: .style, side: 12)
                 }
-                HowItWorksRow(text: "Simple lives in the menu bar when its windows are closed. The menu shows how many issues the current field has and can pause everywhere mode.") {
+                HowItWorksRow(text: "Simple lives in the menu bar when its windows are closed. The menu shows how many issues the current field has and can pause checking or leave an app alone.") {
                     KindMark(job: .spelling, side: 12)
                 }
                 HowItWorksRow(text: "Everything runs on this Mac. Your text is never sent anywhere.") {
@@ -182,9 +190,7 @@ struct SetupView: View {
                 HStack {
                     Spacer()
                     Button("Done", action: model.close)
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color(nsColor: .simpleAccent))
-                        .keyboardShortcut(.defaultAction)
+                        .sheetPrimary()
                 }
             }
         }

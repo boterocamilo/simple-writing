@@ -9,6 +9,7 @@ import SimpleCore
 /// The job's shape and name on a soft capsule of its colour.
 struct JobChip: View {
     let job: Job
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 4) {
@@ -17,7 +18,7 @@ struct JobChip: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(job.swiftUIColor.opacity(0.14), in: Capsule())
+        .background(job.swiftUIColor.opacity(Job.tintOpacity(dark: scheme == .dark)), in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }
@@ -27,6 +28,7 @@ struct JobChip: View {
 struct SwapLine: View {
     let suggestion: WritingSuggestion
     var font: Font = .title3
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if let replacement = suggestion.replacement {
@@ -60,7 +62,7 @@ struct SwapLine: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(suggestion.job.swiftUIColor.opacity(0.14), in: RoundedRectangle(cornerRadius: SimpleRadius.control))
+                .background(suggestion.job.swiftUIColor.opacity(Job.tintOpacity(dark: scheme == .dark)), in: RoundedRectangle(cornerRadius: SimpleRadius.control))
         }
     }
 }
@@ -104,12 +106,50 @@ struct OnDeviceLine: View {
     }
 }
 
+/// The fix, on a button in the job's colour: "Accept", or "Remove" when the fix is to delete the words. Nothing for
+/// a suggestion with no fix.
+struct AcceptButton: View {
+    let suggestion: WritingSuggestion
+    var tip = "Put this into your text"
+    let action: () -> Void
+
+    var body: some View {
+        if let replacement = suggestion.replacement {
+            Button(replacement.isEmpty ? "Remove" : "Accept", action: action)
+                .buttonStyle(FilledButtonStyle(color: suggestion.job.color))
+                .help(tip)
+                .accessibilityLabel(replacement.isEmpty ? "Remove “\(suggestion.original)”" : "Accept: replace “\(suggestion.original)” with “\(replacement)”")
+        }
+    }
+}
+
+/// The round close button of every card and notice.
+struct CloseButton: View {
+    var label = "Close"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+                .background(.fill.tertiary, in: Circle())
+                .contentShape(Circle())
+                .accessibilityHidden(true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
 /// A flat capsule in `color`, darkened only as far as its white label needs to pass 4.5:1, so each colour
-/// keeps as much of itself as it can. Never greyed out, so it keeps its colour in the card's panel, which is
+/// keeps as much of itself as it can. Drawn by hand, so it keeps its colour in the card's panel, which is
 /// never the key window (a standard prominent button would dim).
 struct FilledButtonStyle: ButtonStyle {
     let color: NSColor
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         let base = color.readableUnderWhiteText(dark: scheme == .dark)
@@ -121,6 +161,7 @@ struct FilledButtonStyle: ButtonStyle {
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
             .background(Capsule().fill(Color(nsColor: fill)))
+            .opacity(isEnabled ? 1 : 0.5)
             .contentShape(Capsule())
     }
 }

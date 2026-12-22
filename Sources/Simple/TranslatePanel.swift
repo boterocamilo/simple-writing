@@ -51,7 +51,7 @@ struct TranslateCardView: View {
                 .tint(accent)
                 .accessibilityLabel("Download progress")
         case .translating(let partial):
-            CardBusyLabel(text: "Translating…")
+            CardBusyLabel(text: "Working on this Mac…")
             CardText(text: partial, secondary: true, label: "Translation so far")
         case .result(let translated):
             CardLanguageRow(flow: flow)
@@ -69,18 +69,18 @@ struct TranslateCardView: View {
             Button("Cancel", action: close)
         case .consent:
             Button("Cancel", action: close)
-            Button("Download") { flow.download() }.cardPrimary(accent)
+            Button("Download") { flow.download() }.cardPrimary()
         case .result:
-            Button("Close", action: close)
+            Button("Cancel", action: close)
             if let replace {
                 Button("Copy", action: copy)
-                Button("Replace", action: replace).cardPrimary(accent)
+                Button("Replace", action: replace).cardPrimary()
             } else {
-                Button("Copy", action: copy).cardPrimary(accent)
+                Button("Copy", action: copy).cardPrimary()
             }
         case .failed:
-            Button("Close", action: close)
-            Button("Try Again", action: tryAgain).cardPrimary(accent)
+            Button("Cancel", action: close)
+            Button("Try Again", action: tryAgain).cardPrimary()
         }
     }
 }

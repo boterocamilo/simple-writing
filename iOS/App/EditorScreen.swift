@@ -34,6 +34,7 @@ struct EditorScreen: View {
                     Button { model.startRewrite() } label: {
                         if model.isRewriting { ProgressView() } else { Label("Rewrite", systemImage: "sparkles") }
                     }
+                    .accessibilityHint(model.selection.length > 0 ? "Rewrites the selected text" : "Rewrites the whole document")
                     .disabled(model.isRewriting)
                     Menu {
                         Button("Copy All", systemImage: "doc.on.doc") { UIPasteboard.general.string = model.text }
@@ -45,7 +46,7 @@ struct EditorScreen: View {
                 }
             }
             .sheet(item: $model.rewrite) { rewrite in
-                RewriteSheet(rewrite: rewrite, accept: { model.accept(rewrite) }, retry: { model.rewrite = nil; model.startRewrite() })
+                RewriteSheet(rewrite: rewrite, accept: { model.accept(rewrite) }, retry: { model.retry(rewrite) })
             }
             .sheet(item: $model.translation) { flow in
                 TranslateView(flow: flow, translator: .app,
@@ -67,8 +68,12 @@ struct EditorScreen: View {
         VStack(spacing: 0) {
             Divider()
             if model.suggestions.isEmpty {
-                Label(model.text.contains(where: \.isLetter) ? "Looks good. No suggestions." : "Start writing to get suggestions.", systemImage: "checkmark.seal")
+                HStack(spacing: 12) {
+                    JobShapes()
+                    Text(model.text.contains(where: \.isLetter) ? "Looks good" : "Start writing to get suggestions")
+                }
                     .font(.callout)
+                    .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity, minHeight: 64)
             } else if typeSize.isAccessibilitySize {
                 // At the largest text sizes a card would cover the document: offer the list instead.
@@ -81,13 +86,13 @@ struct EditorScreen: View {
                 .padding(16)
             } else {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ForEach(model.suggestions, id: \.id) { suggestion in
                             SuggestionCard(suggestion: suggestion, apply: { model.apply(suggestion) }, ignore: { model.ignore(suggestion) })
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 8)
                 }
                 .scrollIndicators(.hidden)
                 // The iOS 26+ edge blur would cover the cards in this short strip.
@@ -102,6 +107,8 @@ struct SuggestionCard: View {
     let suggestion: WritingSuggestion
     let apply: () -> Void
     let ignore: () -> Void
+    /// Add to Dictionary, for spelling. The list has room for it; the strip above the keys does not.
+    var learn: (() -> Void)?
     /// Grows with the text size; at accessibility sizes the card takes the strip's whole width.
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 260
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -109,15 +116,17 @@ struct SuggestionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             JobChip(job: suggestion.job)
-            if suggestion.replacement != nil {
-                SwapLine(suggestion: suggestion)
-            } else {
-                Text(suggestion.title).font(.callout.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            if suggestion.replacement == nil || inList {
+                Text(suggestion.displayTitle).font(.headline).lineLimit(inList || typeSize.isAccessibilitySize ? nil : 1)
             }
+            SwapLine(suggestion: suggestion)
             // Full label colour: secondary grey on this card is about 3:1 and fails the contrast audit.
-            Text(suggestion.explanation)
-                .font(.footnote)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            // In the strip a card without its own reason says what it is instead, so the cards keep one height.
+            if let explanation = suggestion.displayExplanation ?? (inList ? nil : suggestion.displayTitle) {
+                Text(explanation)
+                    .font(.footnote)
+                    .lineLimit(inList || typeSize.isAccessibilitySize ? nil : 2)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons }
                 VStack(alignment: .leading, spacing: 8) { buttons }
@@ -131,6 +140,8 @@ struct SuggestionCard: View {
         .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: SimpleRadius.card))
     }
 
+    private var inList: Bool { learn != nil }
+
     @ViewBuilder private var buttons: some View {
         if let replacement = suggestion.replacement {
             Button(replacement.isEmpty ? "Remove" : "Accept", action: apply)
@@ -142,6 +153,13 @@ struct SuggestionCard: View {
             .buttonBorderShape(.capsule)
             .tint(.primary)
             .frame(minHeight: 44)
+        if let learn, suggestion.isSpelling {
+            Button("Add to Dictionary", action: learn)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(.primary)
+                .frame(minHeight: 44)
+        }
     }
 }
 
@@ -156,10 +174,20 @@ struct SuggestionListSheet: View {
                     LabeledContent("Writing score", value: "\(model.analysis.readability)")
                     LabeledContent("Words", value: "\(model.analysis.words)")
                     LabeledContent("Tone", value: model.analysis.tone)
+                    let fixable = model.suggestions.filter { $0.replacement != nil }.count
+                    if fixable > 1 {
+                        Button("Accept All \(fixable)") { model.applyAll() }
+                            .buttonStyle(FilledButtonStyle(color: .simpleAccent))
+                            .accessibilityHint("Accepts every suggestion that has a fix")
+                    }
                 }
                 Section {
+                    if model.suggestions.isEmpty {
+                        HStack(spacing: 12) { JobShapes(); Text("Looks good") }
+                    }
                     ForEach(model.suggestions, id: \.id) { suggestion in
-                        SuggestionCard(suggestion: suggestion, apply: { model.apply(suggestion) }, ignore: { model.ignore(suggestion) })
+                        SuggestionCard(suggestion: suggestion, apply: { model.apply(suggestion) }, ignore: { model.ignore(suggestion) },
+                                       learn: { model.learn(suggestion) })
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     }
@@ -204,8 +232,8 @@ struct RewriteSheet: View {
             .navigationTitle("Rewrite")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Reject") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Accept", action: accept) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Replace", action: accept) }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = rewrite.rewritten }
                     Spacer()
@@ -257,9 +285,18 @@ struct HighlightingTextView: UIViewRepresentable {
         storage.removeAttribute(.underlineColor, range: all)
         storage.addAttribute(.foregroundColor, value: UIColor.label, range: all)
         for suggestion in suggestions where NSMaxRange(suggestion.range) <= all.length {
-            storage.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: suggestion.job.color], range: suggestion.range)
+            storage.addAttributes([.underlineStyle: Self.underline(suggestion.job).rawValue, .underlineColor: suggestion.job.color], range: suggestion.range)
         }
         storage.endEditing()
+    }
+
+    /// Dashes, a line or dots, so the job shows without its colour, as on the Mac.
+    private static func underline(_ job: WritingSuggestion.Job) -> NSUnderlineStyle {
+        switch job {
+        case .spelling: [.thick, .patternDash]
+        case .grammar: .thick
+        case .style: [.thick, .patternDot]
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }

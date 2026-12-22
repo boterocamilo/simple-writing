@@ -42,8 +42,15 @@ for translation and a **teal half-disc** for privacy.
 
 - **Checks writing in other apps and your browser.** In Mail, Notes, Slack, Safari, Chrome and
   most other apps, Simple underlines issues as you type: a wave for spelling, a line for grammar,
-  dots for style. Click an underlined word for a card with the fix, or use the round button by the
-  field to rewrite or translate the text. Rewrites are a preview first, and ⌘Z still works.
+  dots for style. Click an underlined word for a card with the fix; accept or ignore it and the
+  card goes on to the next one. ⌘Z still works.
+- **From the keyboard.** ⌥⌘↑ opens the first suggestion, then accepts it and goes on to the next.
+  ⌥⌘↓ ignores it, ⌥⌘← and ⌥⌘→ move. The same keys work in Simple's own window, and Settings can
+  change them to ⌃⌘ or turn them off.
+- **A button you can move.** The round button by the field counts the suggestions. Click it to go
+  through them, right-click it to rewrite or translate, and drag it wherever it is out of the way:
+  Simple remembers its place in each app. The same menu pauses Simple for an hour or keeps it out
+  of an app for good.
 - **In your language.** Each text field gets its own language, detected from whole words.
   English goes through Harper. Other languages use macOS's dictionary in that language. The
   field's menu shows the language and lets you choose another.
@@ -54,7 +61,7 @@ for translation and a **teal half-disc** for privacy.
   about 13 ms (debug build, M3).
 - **Light, dark or automatic**, from Settings.
 
-<p align="center"><img src="Assets/readme/simple-mac-card.png" width="344" alt="The suggestion card that opens when you click an underlined word in another app: a red Spelling label, the fix 'receive' on a red Replace button, the reason, and Rewrite, Add to Dictionary and Ignore"></p>
+<p align="center"><img src="Assets/readme/simple-mac-card.png" width="344" alt="The suggestion card that opens when you click an underlined word in another app: a red Spelling label, 'recieve' struck through beside 'receive', the reason, Ignore, Add to Dictionary and a red Accept button, and arrows to the other suggestions"></p>
 
 <p align="center"><img src="Assets/readme/simple-mac-translate-dark.png" width="400" alt="Translate in dark mode: a language bar with a swap button above two panes"> <img src="Assets/readme/simple-mac-settings-light.png" width="300" alt="Settings: Appearance, General, Everywhere, Apple Intelligence and Translation, with coloured icons"></p>
 

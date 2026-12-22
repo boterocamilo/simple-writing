@@ -46,7 +46,7 @@ The build `app.simplewrite.ios` is installed on the iPhone.
 2. Open Notes, Messages or Mail, tap a text field, press and hold the globe key and choose **Simple Keyboard**.
 3. Type: `Can we met on thursday? I realy want to go though it before we sends it.`
 4. After about half a second the bar shows a fix chip (for example `realy → really`) and an **N issues** capsule with a shape per kind (red circle spelling, blue square grammar, green triangle style).
-5. Tap the chip to apply that fix, or tap the capsule to open review mode: one card per issue with the wrong text struck and the fix in bold, **Accept** / **Ignore**, **Fix all**, and "2 of 5". Accept all and the card becomes **All clear**. **Keys** returns to the keyboard.
+5. Tap the chip to apply that fix, or tap the capsule to open review mode: one card per issue with the wrong text struck and the fix in bold, **Accept** / **Ignore**, **Accept All**, and "2 of 5". Accept all and the card becomes **Looks good**. **Keys** returns to the keyboard.
 6. In review mode tap **Check whole message** for text that is longer than the context window (paste a few paragraphs first). The cursor may jump briefly and returns.
 7. The footer shows the engines that ran, for example `Harper · Spelling · Apple Intelligence pending`; debug builds add `N MB free`.
 8. Logs: Console.app, filter subsystem `app.simplewrite.keyboard` (read lengths, timings, memory, engine decisions; never text).

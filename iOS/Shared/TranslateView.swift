@@ -105,7 +105,7 @@ struct TranslateView: View {
         case .consent:
             return [make("Download", prominent: true) { flow.download() }]
         case .downloading, .translating:
-            return [make("Stop") { flow.cancel(); onDone() }]
+            return [make("Cancel") { flow.cancel(); onDone() }]
         case .result(let translated):
             var list: [ActionButton] = []
             if let onReplace {

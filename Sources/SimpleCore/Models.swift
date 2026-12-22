@@ -100,6 +100,36 @@ public struct WritingSuggestion: Equatable, Sendable {
 
     public var ignoreKey: String { "\(title)|\(original.lowercased())" }
 
+    /// `title` as a heading. Engines name their rules in their own way ("Its Contraction (Harper)", "Word order.");
+    /// people see one style: sentence case, no engine name, no full stop. `title` itself stays as it is, because
+    /// `ignoreKey` is built from it.
+    public var displayTitle: String {
+        if isSpelling { return "Possible misspelling" }
+        var words = title
+        let engine = " (Harper)"
+        if words.hasSuffix(engine) {
+            words = String(words.dropLast(engine.count))
+            let parts = words.split(separator: " ")
+            words = parts.enumerated().map { index, word in
+                // Acronyms keep their capitals.
+                index == 0 || (word.count > 1 && word.allSatisfy(\.isUppercase)) ? String(word) : word.lowercased()
+            }.joined(separator: " ")
+        }
+        return words.hasSuffix(".") ? String(words.dropLast()) : words
+    }
+
+    /// `explanation` without the part that only repeats the change (it is already drawn as before → after); nil when
+    /// nothing else is left.
+    public var displayExplanation: String? {
+        guard let replacement else { return explanation.isEmpty ? nil : explanation }
+        var text = explanation
+        for repeated in ["Replace “\(original)” with “\(replacement)”.", "Replace with “\(replacement)”."] {
+            text = text.replacingOccurrences(of: repeated, with: "")
+        }
+        text = text.replacingOccurrences(of: "  ", with: " ").trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+
     /// The same finding at `offset` code units further on (for a long field checked a window at a time).
     public func shifted(by offset: Int) -> WritingSuggestion {
         guard offset != 0 else { return self }
@@ -124,6 +154,10 @@ public struct WritingSuggestion: Equatable, Sendable {
             case .style: .systemGreen
             }
         }
+
+        /// The soft fill behind the job's name and its fix, the same on every surface. Dark mode needs more of the
+        /// colour to be seen at all.
+        public static func tintOpacity(dark: Bool) -> Double { dark ? 0.28 : 0.16 }
     }
 }
 
