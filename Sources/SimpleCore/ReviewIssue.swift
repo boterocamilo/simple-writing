@@ -5,6 +5,15 @@ public enum IssueKind: String, CaseIterable, Sendable {
     case spelling = "Spelling"
     case grammar = "Grammar"
     case style = "Style"
+
+    /// The same three kinds as the rest of the app, for their colours.
+    public var job: WritingSuggestion.Job {
+        switch self {
+        case .spelling: .spelling
+        case .grammar: .grammar
+        case .style: .style
+        }
+    }
 }
 
 /// Which layer found an issue. The raw value is the merge priority: lower wins where ranges overlap.

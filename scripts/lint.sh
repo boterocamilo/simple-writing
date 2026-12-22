@@ -93,7 +93,7 @@ budget "SwiftUI text styles outside the allowed list (.title3 .headline .body .c
        '\.font\(\.(largeTitle|title|title2|subheadline|caption2)\b' 0 \
        "use .title3 .headline .body .callout .footnote or .caption"
 budget "fixed AppKit/UIKit font sizes (.systemFont(ofSize:))" \
-       '\.systemFont\(ofSize:' 6 \
+       '\.systemFont\(ofSize:' 5 \
        "use preferredFont(forTextStyle:) so text follows Dynamic Type"
 budget ".white/.black literal colours" \
        '\.(white|black)\b' 2 \

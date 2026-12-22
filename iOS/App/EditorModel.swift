@@ -36,6 +36,8 @@ final class EditorModel {
         let original: String
         let rewritten: String
         let tone: WritingTone
+        /// What was rewritten: the selection when there was one, else the whole document.
+        let range: NSRange
     }
 
     /// The document's language, detected like the keyboard does ("es"); checks run in it.
@@ -48,6 +50,10 @@ final class EditorModel {
         return detector
     }()
     private var ignored: Set<String> = []
+    /// The rules' findings, and Apple Intelligence's, which are carried over an edit that leaves their words
+    /// alone until the model's next answer (`SuggestionCarry`).
+    @ObservationIgnored private var instant: [WritingSuggestion] = []
+    @ObservationIgnored private var modelFindings: (found: [WritingSuggestion], text: String, language: String) = ([], "", "")
     private var proofreadTask: Task<Void, Never>?
 
     init() {
@@ -62,19 +68,23 @@ final class EditorModel {
         let language = language
         let result = WritingEngine.analyze(current, language: language)
         analysis = result
-        show(result.suggestions)
+        instant = result.suggestions
+        let carried = modelFindings.language == language ? SuggestionCarry.carried(modelFindings.found, from: modelFindings.text, to: current) : []
+        modelFindings = (carried, current, language)
+        combine()
         proofreadTask?.cancel()
         proofreadTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled else { return }
             let found = await AIWriter.proofread(current, language: language)
-            guard let self, !Task.isCancelled, self.text == current, !found.isEmpty else { return }
-            self.show(WritingEngine.merge(result.suggestions, found))
+            guard let self, !Task.isCancelled, self.text == current else { return }
+            self.modelFindings = (found, current, language)
+            self.combine()
         }
     }
 
-    private func show(_ list: [WritingSuggestion]) {
-        suggestions = list.filter { !ignored.contains($0.ignoreKey) }
+    private func combine() {
+        suggestions = WritingEngine.merge(instant, modelFindings.found).filter { !ignored.contains($0.ignoreKey) }
     }
 
     /// Applies a suggestion only if the text it refers to is still there.
@@ -87,37 +97,67 @@ final class EditorModel {
 
     func ignore(_ suggestion: WritingSuggestion) {
         ignored.insert(suggestion.ignoreKey)
-        suggestions.removeAll { $0.ignoreKey == suggestion.ignoreKey }
+        combine()
     }
 
-    func startRewrite() {
-        let original = text, tone = tone
-        guard original.contains(where: \.isLetter), !isRewriting else { return }
+    /// Puts in every fix there is.
+    func applyAll() { text = SuggestionCarry.applyingAll(suggestions, to: text) }
+
+    /// Add to Dictionary: the word is right, here and wherever this device checks spelling.
+    func learn(_ suggestion: WritingSuggestion) {
+        UITextChecker.learnWord(suggestion.original)
+        instant.removeAll { $0.isSpelling && $0.original == suggestion.original }
+        modelFindings.found.removeAll { $0.isSpelling && $0.original == suggestion.original }
+        combine()
+    }
+
+    /// The selection, or the whole document when nothing is selected; what Rewrite and Translate work on.
+    private var chosenRange: NSRange {
+        let length = (text as NSString).length
+        return selection.length > 0 && NSMaxRange(selection) <= length ? selection : NSRange(location: 0, length: length)
+    }
+
+    /// Rewrites the selection, or the whole document when nothing is selected.
+    func startRewrite() { startRewrite(tone, range: chosenRange) }
+
+    /// The same words again, for another version.
+    func retry(_ rewrite: Rewrite) {
+        self.rewrite = nil
+        startRewrite(rewrite.tone, range: rewrite.range)
+    }
+
+    private func startRewrite(_ tone: WritingTone, range: NSRange) {
+        let document = text
+        guard NSMaxRange(range) <= (document as NSString).length, !isRewriting else { return }
+        let original = (document as NSString).substring(with: range)
+        guard original.contains(where: \.isLetter) else { message = "There's nothing to rewrite yet."; return }
         isRewriting = true
         Task { [weak self] in
             let rewritten = await AIWriter.rewrite(original, tone: tone) ?? WritingEngine.rewrite(original, tone: tone)
             guard let self else { return }
             self.isRewriting = false
-            guard self.text == original else { self.message = "The text changed while rewriting, so the rewrite was discarded."; return }
-            self.rewrite = Rewrite(original: original, rewritten: rewritten, tone: tone)
+            guard self.text == document else { self.message = "The text changed while rewriting, so the rewrite was discarded."; return }
+            self.rewrite = Rewrite(original: original, rewritten: rewritten, tone: tone, range: range)
         }
     }
 
     func accept(_ rewrite: Rewrite) {
-        guard text == rewrite.original else { message = "The text changed, so the rewrite was not applied."; return }
-        text = rewrite.rewritten
+        let ns = text as NSString
+        guard NSMaxRange(rewrite.range) <= ns.length, ns.substring(with: rewrite.range) == rewrite.original else {
+            message = "The text changed, so the rewrite was not applied."
+            return
+        }
+        text = ns.replacingCharacters(in: rewrite.range, with: rewrite.rewritten)
         self.rewrite = nil
     }
 
-    /// Opens the translate sheet for the whole document.
     /// Translates the selection, or the whole document when nothing is selected.
     func startTranslation() {
-        let ns = text as NSString
-        let range = selection.length > 0 && NSMaxRange(selection) <= ns.length ? selection : NSRange(location: 0, length: ns.length)
-        let original = ns.substring(with: range)
+        let range = chosenRange
+        let original = (text as NSString).substring(with: range)
         guard original.contains(where: \.isLetter) else { message = "There's nothing to translate yet."; return }
         translationRange = range
-        translation = TranslationFlow(original: original, translator: .app, device: "this iPhone")
+        translation = TranslationFlow(original: original, translator: .app, device: UIDevice.thisDevice)
     }
 
     /// Puts a translation in place of what was translated, unless that text changed meanwhile.

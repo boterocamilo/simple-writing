@@ -12,7 +12,7 @@ enum LaunchAtLogin {
             if isEnabled { try SMAppService.mainApp.unregister(); return nil }
             try SMAppService.mainApp.register()
         } catch {
-            return "Could not change Launch at Login: \(error.localizedDescription)"
+            return "Could not change Open at Login: \(error.localizedDescription)"
         }
         guard SMAppService.mainApp.status == .requiresApproval else { return nil }
         SMAppService.openSystemSettingsLoginItems()

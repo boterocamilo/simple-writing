@@ -4,39 +4,29 @@ import SimpleCore
 /// The shape and colours of each kind of issue: spelling is a red circle, grammar a blue square,
 /// style a green triangle. Flat fills only.
 enum IssueStyle {
-    private static func hex(_ value: Int) -> UIColor {
-        UIColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255, alpha: 1)
-    }
-
     /// The colour of the shape itself.
-    static func shape(_ kind: IssueKind) -> UIColor {
-        switch kind {
-        case .spelling: hex(0xFF3B30)
-        case .grammar: hex(0x007AFF)
-        case .style: hex(0x34C759)
-        }
+    static func shape(_ kind: IssueKind) -> UIColor { kind.job.color }
+
+    /// The fill under a white label: the kind's colour, darkened only as far as the label needs.
+    static func fill(_ kind: IssueKind) -> UIColor { underWhite(kind.job.color) }
+
+    /// The app's accent under a white label.
+    static let accentFill = underWhite(.simpleAccent)
+
+    private static func underWhite(_ color: UIColor) -> UIColor {
+        UIColor { color.readableUnderWhiteText(dark: $0.userInterfaceStyle == .dark) }
     }
 
-    /// Dark variant for button fills with white text and for text in light mode.
-    static func dark(_ kind: IssueKind) -> UIColor {
-        switch kind {
-        case .spelling: hex(0xD70015)
-        case .grammar: hex(0x0040DD)
-        case .style: hex(0x248A3D)
-        }
-    }
-
-    /// Text in the kind's colour: the dark variant on light backgrounds, the shape colour on dark ones.
+    /// Text in the kind's colour: darkened on light backgrounds, the shape colour on dark ones.
     static func ink(_ kind: IssueKind) -> UIColor {
-        UIColor { $0.userInterfaceStyle == .dark ? shape(kind) : dark(kind) }
+        let color = kind.job.color
+        return UIColor { $0.userInterfaceStyle == .dark ? color.resolvedColor(with: $0) : color.readableUnderWhiteText(dark: false) }
     }
 
     static let onButton = UIColor(white: 1, alpha: 1)
 
     /// A soft fill of the kind's colour, behind its chip and its fix.
-    static func tint(_ kind: IssueKind) -> UIColor {
-        UIColor { shape(kind).withAlphaComponent($0.userInterfaceStyle == .dark ? 0.28 : 0.16) }
-    }
+    static func tint(_ kind: IssueKind) -> UIColor { kind.job.tint }
 
     static func title(_ kind: IssueKind) -> String { kind.rawValue }
 

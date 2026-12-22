@@ -179,21 +179,21 @@ final class ReviewPanel: UIView, UIScrollViewDelegate {
         updateAccessibility()
     }
 
-    /// Nothing found. `stillChecking` true while a slower check runs: the header then says so, never "All clear".
+    /// Nothing found. `stillChecking` true while a slower check runs: the header then says so, never "Looks good".
     func showAllClear(detail: String, stillChecking: Bool = false) {
         hideCards()
-        setStatus(stillChecking ? "Checking…" : "All clear", busy: stillChecking)
+        setStatus(stillChecking ? "Checking…" : "Looks good", busy: stillChecking)
         clearView.superview?.isHidden = false
         clearDetail.text = detail
     }
 
-    /// Nothing could check the message's language: say so, never "All clear", and open the
+    /// Nothing could check the message's language: say so, never "Looks good", and open the
     /// language row, since the guess may be wrong.
     func showCannotCheck(language name: String) {
         hideCards()
         setStatus("Can't check \(name)", busy: false)
         clearView.superview?.isHidden = false
-        clearDetail.text = "This iPhone has no \(name) dictionary, so nothing was checked. If the message is in another language, choose it here."
+        clearDetail.text = "This device has no \(name) dictionary, so nothing was checked. If the message is in another language, choose it here."
         showLanguagePicker(true)
     }
 
@@ -509,7 +509,7 @@ final class ReviewPanel: UIView, UIScrollViewDelegate {
         shapes.isAccessibilityElement = false
         clearDetail.font = .preferredFont(forTextStyle: .footnote)
         clearDetail.adjustsFontForContentSizeCategory = true
-        clearDetail.textColor = .secondaryLabel
+        clearDetail.textColor = .label
         clearDetail.numberOfLines = 2
         clearView.addArrangedSubview(shapes)
         clearView.addArrangedSubview(clearDetail)
@@ -521,7 +521,7 @@ final class ReviewPanel: UIView, UIScrollViewDelegate {
         clearView.backgroundColor = .secondarySystemBackground
         clearView.layer.cornerRadius = Self.cardRadius
         clearView.isAccessibilityElement = true
-        clearView.accessibilityLabel = "All clear. No spelling, grammar or style issues found."
+        clearView.accessibilityLabel = "Looks good. No spelling, grammar or style issues found."
     }
 }
 
@@ -545,7 +545,7 @@ final class CheckingCardView: UIView {
         shapes.spacing = 8
         label.font = .preferredFont(forTextStyle: .footnote)
         label.adjustsFontForContentSizeCategory = true
-        label.textColor = .secondaryLabel
+        label.textColor = .label
         label.numberOfLines = 0
         let stack = UIStackView(arrangedSubviews: [shapes, label])
         stack.axis = .vertical
@@ -582,9 +582,9 @@ final class IssueCardView: UIView {
     private let alternativeButtons = (0..<2).map { _ in CapsuleButton.filled(title: " ", background: .tertiarySystemFill, foreground: .label, style: .footnote) }
     private var shownAlternatives: [String] = []
     private let actions = UIStackView()
-    private let acceptButton = CapsuleButton.filled(title: "Accept", background: IssueStyle.dark(.grammar), foreground: IssueStyle.onButton)
+    private let acceptButton = CapsuleButton.filled(title: "Accept", background: IssueStyle.fill(.grammar), foreground: IssueStyle.onButton)
     private let ignoreButton = CapsuleButton.filled(title: "Ignore", background: .tertiarySystemFill, foreground: .label)
-    private let fixAllButton = CapsuleButton.filled(title: "Fix all", background: .simpleAccent, foreground: IssueStyle.onButton)
+    private let fixAllButton = CapsuleButton.filled(title: "Accept All", background: IssueStyle.accentFill, foreground: IssueStyle.onButton)
     private var hasFix = false
     private var hasFailure = false
 
@@ -598,7 +598,8 @@ final class IssueCardView: UIView {
         contextLabel.numberOfLines = 3
         contextLabel.lineBreakMode = .byTruncatingHead
         reasonLabel.font = .preferredFont(forTextStyle: .footnote)
-        reasonLabel.textColor = .secondaryLabel
+        // Label colour, as on the app's cards: secondary grey on this fill is about 3:1.
+        reasonLabel.textColor = .label
         reasonLabel.numberOfLines = 2
         failureLabel.font = .preferredFont(forTextStyle: .footnote)
         failureLabel.textColor = IssueStyle.ink(.spelling)
@@ -622,15 +623,17 @@ final class IssueCardView: UIView {
         acceptButton.addAction(UIAction { [weak self] _ in self?.onAccept?() }, for: .touchUpInside)
         ignoreButton.accessibilityLabel = "Ignore this issue"
         ignoreButton.addAction(UIAction { [weak self] _ in self?.onIgnore?() }, for: .touchUpInside)
-        fixAllButton.accessibilityLabel = "Fix all issues that have a fix"
+        fixAllButton.accessibilityLabel = "Accept all fixes"
         fixAllButton.addAction(UIAction { [weak self] _ in self?.onFixAll?() }, for: .touchUpInside)
         for button in [acceptButton, ignoreButton, fixAllButton] {
             // 44 pt tall for real: a parent stack's bounds would cut off CapsuleButton's grown hit area.
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            // Little padding of their own: the row stretches them, each by its title, so "Accept All" fits beside two more.
+            button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4)
             actions.addArrangedSubview(button)
         }
         actions.spacing = 8
-        actions.distribution = .fillEqually
+        actions.distribution = .fillProportionally
 
         // Buttons sit at the bottom, so they line up across cards of different text lengths.
         let spacer = UIView()
@@ -679,12 +682,12 @@ final class IssueCardView: UIView {
         acceptButton.isHidden = !hasFix
         fixAllButton.isHidden = !card.canFixAll
         var configuration = acceptButton.configuration
-        configuration?.baseBackgroundColor = IssueStyle.dark(card.kind)
-        configuration?.attributedTitle = AttributedString(card.replacement == "" ? "Delete" : "Accept", attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .callout)]))
+        configuration?.baseBackgroundColor = IssueStyle.fill(card.kind)
+        configuration?.attributedTitle = AttributedString(card.replacement == "" ? "Remove" : "Accept", attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .callout)]))
         acceptButton.configuration = configuration
         setApplying(applying)
 
-        let fix = card.replacement.map { $0.isEmpty ? "delete “\(card.context.wrong)”" : "change “\(card.context.wrong)” to “\($0)”" } ?? "no fix offered"
+        let fix = card.replacement.map { $0.isEmpty ? "remove “\(card.context.wrong)”" : "change “\(card.context.wrong)” to “\($0)”" } ?? "no fix offered"
         contextLabel.accessibilityLabel = "\(IssueStyle.spoken(card.kind)). \(fix). \(card.reason)"
         acceptButton.accessibilityLabel = "Accept: \(fix)"
     }
@@ -711,7 +714,7 @@ final class IssueCardView: UIView {
         orLabel.text = "Or"
         orLabel.font = .preferredFont(forTextStyle: .footnote)
         orLabel.adjustsFontForContentSizeCategory = true
-        orLabel.textColor = .secondaryLabel
+        orLabel.textColor = .label
         orLabel.isAccessibilityElement = false
         orLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         alternativesRow.addArrangedSubview(orLabel)
@@ -772,7 +775,7 @@ final class LanguageChip: UIButton {
         super.init(frame: frame)
         var config = UIButton.Configuration.gray()
         config.cornerStyle = .capsule
-        config.baseForegroundColor = .secondaryLabel
+        config.baseForegroundColor = .label
         config.baseBackgroundColor = .tertiarySystemFill
         config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
         configuration = config

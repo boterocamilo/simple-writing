@@ -49,6 +49,42 @@ enum JobMark {
     }
 }
 
+/// A job's underline, the same in other apps and in Simple's own editor: a wave for spelling, a solid line for grammar,
+/// dots for style.
+enum JobUnderline {
+    /// Draws from `start` to `end` around the height `y`, in the current graphics context.
+    static func draw(_ job: Job, from start: CGFloat, to end: CGFloat, y: CGFloat) {
+        job.color.setStroke()
+        job.color.setFill()
+        switch job {
+        case .spelling:
+            let wave = NSBezierPath()
+            wave.lineWidth = 1.5
+            wave.move(to: NSPoint(x: start, y: y))
+            var x = start
+            var up = true
+            while x < end {
+                let next = min(x + 3, end)
+                wave.line(to: NSPoint(x: next, y: up ? y + 1.5 : y - 1))
+                x = next; up.toggle()
+            }
+            wave.stroke()
+        case .grammar:
+            let line = NSBezierPath()
+            line.lineWidth = 2
+            line.move(to: NSPoint(x: start, y: y))
+            line.line(to: NSPoint(x: end, y: y))
+            line.stroke()
+        case .style:
+            var x = start + 1
+            while x < end {
+                NSBezierPath(ovalIn: NSRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2)).fill()
+                x += 4
+            }
+        }
+    }
+}
+
 /// The app mark in SwiftUI, compact enough for the field button.
 struct AppMarkView: View {
     var side: CGFloat = 5
@@ -89,7 +125,8 @@ struct FieldButtonView: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help("Simple: suggestions, rewrite and translate")
+        .help(issues == 0 ? "Simple: click to rewrite or translate, drag to move" : "Simple: click for suggestions, right-click for more, drag to move")
         .accessibilityLabel(issues == 0 ? "Simple, no suggestions" : "Simple, \(issues) suggestion\(issues == 1 ? "" : "s")")
+        .accessibilityHint(issues == 0 ? "Opens rewrite and translate" : "Opens the first suggestion")
     }
 }

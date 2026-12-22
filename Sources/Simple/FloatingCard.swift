@@ -3,7 +3,7 @@ import SwiftUI
 import SimpleCore
 
 /// The container the floating cards share (Rewrite, Translate): a header with the job's shape, a
-/// title and a close button, then the body, then the footer buttons, on a regular material card.
+/// title and a close button, then the body, then the footer buttons, on the same white card as a suggestion.
 struct FloatingCard<Mark: View, Content: View, Footer: View>: View {
     let title: String
     var width: CGFloat = FloatingCardMetrics.width
@@ -22,13 +22,7 @@ struct FloatingCard<Mark: View, Content: View, Footer: View>: View {
                     .truncationMode(.tail)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                Button(action: onClose) {
-                    Image(systemName: "xmark").font(.footnote.weight(.semibold))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Close")
-                .keyboardShortcut(.cancelAction)
+                CloseButton(action: onClose)
             }
             content
             HStack(spacing: 8) {
@@ -38,7 +32,7 @@ struct FloatingCard<Mark: View, Content: View, Footer: View>: View {
         }
         .padding(16)
         .frame(width: width)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: SimpleRadius.card))
+        .floatingCardSurface()
     }
 }
 
@@ -99,9 +93,17 @@ struct CardBusyLabel: View {
 }
 
 extension View {
-    /// The card's one prominent action.
-    func cardPrimary(_ tint: Color) -> some View {
-        buttonStyle(.borderedProminent).tint(tint).keyboardShortcut(.defaultAction)
+    /// The card's one prominent action. Not the system's prominent style, which dims in a panel that is never the
+    /// key window; and no Return shortcut, because the keys go to the app underneath.
+    func cardPrimary(_ color: NSColor = .simpleAccent) -> some View {
+        buttonStyle(FilledButtonStyle(color: color))
+    }
+
+    /// The surface every floating card shares: a white card with dark text, in Light and Dark mode alike (the panel
+    /// is drawn in the light appearance, so every semantic colour inside keeps its contrast on white).
+    func floatingCardSurface() -> some View {
+        background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: SimpleRadius.card))
+            .environment(\.colorScheme, .light)
     }
 }
 
@@ -130,6 +132,7 @@ class FloatingCardPanel: NSPanel {
         cardWidth = width
         super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: 100), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         isOpaque = false; backgroundColor = .clear; hasShadow = true
+        appearance = NSAppearance(named: .aqua)   // the white card, see `floatingCardSurface`
         level = .popUpMenu; collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         becomesKeyOnlyIfNeeded = true
         isReleasedWhenClosed = false

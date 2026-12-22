@@ -109,7 +109,7 @@ public enum AIWriter {
             Reply with only the rewritten text: no preamble, no quotes, no explanation.
             """)
         guard let output = try? await session.respond(to: text).content.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty else { return nil }
-        return output
+        return WritingEngine.withEdges(of: text, around: output)
     }
 
     @available(macOS 26, iOS 26, *)

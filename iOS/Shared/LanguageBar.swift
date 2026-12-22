@@ -46,7 +46,7 @@ struct LanguageBar: View {
             }
         }
         .padding(8)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: SimpleRadius.sheet))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: SimpleRadius.card))
     }
 
     @ViewBuilder

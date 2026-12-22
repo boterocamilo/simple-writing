@@ -106,19 +106,19 @@ final class SuggestionBar: UIView {
 
     private func chip(for issue: ReviewIssue) -> CapsuleButton {
         var configuration = UIButton.Configuration.filled()
-        configuration.baseBackgroundColor = IssueStyle.shape(issue.kind).withAlphaComponent(0.18)
+        configuration.baseBackgroundColor = IssueStyle.tint(issue.kind)
         configuration.baseForegroundColor = .label
         configuration.cornerStyle = .capsule
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
         configuration.image = IssueStyle.marker(issue.kind, side: 10)
         configuration.imagePadding = 8
         let replacement = issue.replacement ?? ""
-        let text = replacement.isEmpty ? "Delete \(issue.original)" : "\(issue.original) → \(replacement)"
+        let text = replacement.isEmpty ? "Remove \(issue.original)" : "\(issue.original) → \(replacement)"
         configuration.attributedTitle = AttributedString(text, attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .callout)]))
         configuration.titleLineBreakMode = .byTruncatingTail
         let button = CapsuleButton(configuration: configuration)
         button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.accessibilityLabel = replacement.isEmpty ? "Delete \(issue.original)" : "Change \(issue.original) to \(replacement)"
+        button.accessibilityLabel = replacement.isEmpty ? "Remove \(issue.original)" : "Change \(issue.original) to \(replacement)"
         button.accessibilityHint = "Press and hold to ignore."
         button.addAction(UIAction { [weak self] _ in self?.onTopFix?(issue) }, for: .touchUpInside)
         button.onHold = { [weak self] in self?.onIgnore?(issue) }

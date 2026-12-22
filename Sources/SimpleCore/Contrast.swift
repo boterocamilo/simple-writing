@@ -51,3 +51,16 @@ public extension PlatformColor {
         return PlatformColor(red: r * keep, green: g * keep, blue: b * keep, alpha: alpha)
     }
 }
+
+#if canImport(UIKit)
+public extension WritingSuggestion.Job {
+    /// The soft fill behind the job's name and its fix, the same in the app and on the keyboard.
+    var tint: UIColor {
+        let color = color
+        return UIColor { traits in
+            let dark = traits.userInterfaceStyle == .dark
+            return color.resolvedColor(with: traits).withAlphaComponent(Self.tintOpacity(dark: dark))
+        }
+    }
+}
+#endif

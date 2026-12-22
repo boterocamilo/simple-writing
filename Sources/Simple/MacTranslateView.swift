@@ -13,7 +13,6 @@ struct MacTranslateView: View {
     @AppStorage(SimpleTranslator.targetKey) private var toCode = ""
     @State private var text = ""
     @State private var flow: TranslationFlow?
-    @State private var copied = false
 
     private var from: String? { fromCode.isEmpty ? nil : fromCode }
     private var to: String { toCode.isEmpty ? translator.defaultTarget(for: from) : toCode }
@@ -42,7 +41,6 @@ struct MacTranslateView: View {
         }
         .padding(24)
         .navigationTitle("Translate")
-        .onChange(of: flow?.step) { copied = false }
     }
 
     // MARK: Panes
@@ -74,8 +72,7 @@ struct MacTranslateView: View {
                 Spacer()
                 Button("Translate") { translate() }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .simpleAccent))
+                    .buttonStyle(FilledButtonStyle(color: .simpleAccent))
                     .disabled(!text.contains(where: \.isLetter) || flow?.isWorking == true)
             }
         }
@@ -115,20 +112,16 @@ struct MacTranslateView: View {
         switch flow.step {
         case .consent:
             Button("Download") { flow.download() }
-                .buttonStyle(.borderedProminent).tint(Color(nsColor: .simpleAccent))
-            Button("Not Now") { flow.cancel(); self.flow = nil }
+                .buttonStyle(FilledButtonStyle(color: .simpleAccent))
+            Button("Cancel") { flow.cancel(); self.flow = nil }
         case .downloading, .translating:
-            Button("Stop") { flow.cancel() }
+            Button("Cancel") { flow.cancel() }
         case .result(let translated):
-            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(translated, forType: .string)
-                copied = true
-            }
+            CopyButton(text: translated)
             Button("Translate Back", systemImage: "arrow.left.arrow.right", action: swap)
         case .failed:
             Button("Try Again") { flow.start() }
-                .buttonStyle(.borderedProminent).tint(Color(nsColor: .simpleAccent))
+                .buttonStyle(FilledButtonStyle(color: .simpleAccent))
         case .idle, .chooseLanguage:
             EmptyView()
         }

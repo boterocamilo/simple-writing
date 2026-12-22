@@ -7,7 +7,8 @@ import Carbon.HIToolbox
 import os
 
 /// Grammarly-style assistance in other apps: reads the focused text field through the Accessibility API,
-/// underlines issues in a click-through overlay, and offers fixes when the user right-clicks an underline.
+/// underlines issues in a click-through overlay, and offers fixes on a card (a click on an underline or on the field
+/// button) that goes from one suggestion to the next, or in a menu (a right-click).
 @MainActor
 final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     /// An issue currently drawn on screen; `rect` is in Accessibility (top-left origin) screen coordinates.
@@ -22,11 +23,8 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     private var observedPID: pid_t?
     private var observedElement: AXUIElement?
     private var checkScheduled = false
-    /// When the change that the scheduled check answers was reported; for the latency figures below.
+    /// When the change that the scheduled check answers was reported; for `recordLatency`.
     private var changeReportedAt: ContinuousClock.Instant?
-    /// Recent change-to-underline times in ms, newest last: from the notification's arrival to the overlay being updated
-    /// (AX read + check + bounds + overlay). Notification delivery and the display frame come on top.
-    private(set) var recentLatencies: [Double] = []
     private static let log = Logger(subsystem: "app.simplewrite.mac", category: "latency")
     /// Each step of putting a suggestion into another app, so a fix that doesn't land can be diagnosed with
     /// `log show --predicate 'subsystem == "app.simplewrite.mac" AND category == "replace"' --last 10m`.
@@ -77,14 +75,55 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     /// (another app in front, an Electron field) clears, so a chosen language survives that.
     private var languageField: AXUIElement?
     private var needsReanalysis = false
+    /// What is offered: `instant` and `model` combined, without the ignored ones, in reading order.
     private var suggestions: [WritingSuggestion] = []
+    /// Harper's and the rules' findings for `text`; made anew on every check.
+    private var instant: [WritingSuggestion] = []
+    /// Apple Intelligence's findings. They take a second or more, so until the next answer they are carried over an
+    /// edit that leaves their words alone (`SuggestionCarry`).
+    private var model: [WritingSuggestion] = []
     private var marks: [Mark] = []
+    /// A fix the card sent to the app, until the field's text changes; then the card shows the next suggestion.
+    private struct PendingFix { let id = UUID(); let suggestion: WritingSuggestion; let element: AXUIElement; let before: String
+        /// The field's text once the fix is in.
+        var after: String { (before as NSString).replacingCharacters(in: suggestion.range, with: suggestion.replacement ?? suggestion.original) }
+    }
+    private var pendingFix: PendingFix?
+    /// Writes still being watched (`verifyReplacement`). A web editor may put its text back in that time and take the
+    /// fix again from a paste, so the card must not close, and the next fix must wait.
+    private var verifications = 0
+    /// Accept was pressed during that time: the fix is sent as soon as the watching ends.
+    private var waitingFix: (suggestion: WritingSuggestion, element: AXUIElement, text: String)?
+    /// How long an app gets to take a fix (a paste after a write that did nothing takes about a second).
+    static let fixTimeout: TimeInterval = 2.5
+    /// The card was opened from the field button, so it stays there from one suggestion to the next.
+    private var cardAtButton = false
+    /// Drawn on the card last, to redraw it when the suggestions or its word move.
+    private var cardContent: (suggestion: WritingSuggestion, text: String, element: AXUIElement?, keys: [String], anchor: SuggestionCardPanel.Anchor, state: SuggestionCardState)?
+    /// While a suggestion on the card is being ignored or learned: the card stays for the next one.
+    private var holdsCard = false
+    private let preferences = AppPreferences()
+    private lazy var hotKeys = SuggestionHotKeys { [weak self] in self?.shortcutPressed($0) }
+    /// Everywhere mode is off until then ("Pause for 1 Hour").
+    private(set) var pausedUntil: Date?
+    private var pauseTimer: Timer?
     /// Paragraph children of the focused field and their text, read once per layout pass for the #25 fallback.
     private var paragraphs: (element: AXUIElement, children: [AXUIElement], texts: [String])?
     private var ignored = Set<String>()
     private var proofreadTask: Task<Void, Never>?
     private let overlay = UnderlineOverlay()
-    private lazy var fieldButton = FieldButtonPanel { [weak self] in self?.showFieldMenu() }
+    private lazy var fieldButton: FieldButtonPanel = {
+        let button = FieldButtonPanel()
+        button.onClick = { [weak self] in self?.fieldButtonClicked() }
+        button.onMenu = { [weak self] in self?.showFieldMenuAtButton() }
+        button.onDragStart = { [weak self] in self?.closeCard() }
+        button.onMoved = { [weak self] placement in
+            guard let self, let app = self.frontmostBundleID else { return }
+            self.preferences.setButtonPlacement(placement, app: app)
+            self.layoutMarks()
+        }
+        return button
+    }()
     private let rewritePanel = RewritePanel()
     private lazy var translatePanel = TranslatePanel()
     /// The selection a right-click landed on; `rect` is in Accessibility screen coordinates.
@@ -109,12 +148,15 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        card.onEscape = { [weak self] in self?.closeCard() }
+        NotificationCenter.default.addObserver(self, selector: #selector(updateShortcuts), name: AppPreferences.shortcutsDidChange, object: nil)
     }
 
     func start() {
         guard !isRunning else { return }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         permissionTimer?.invalidate(); permissionTimer = nil
+        pauseTimer?.invalidate(); pauseTimer = nil; pausedUntil = nil
         guard AXIsProcessTrustedWithOptions(options) else {
             permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -134,7 +176,7 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         clearLeftoverEnhancedUserInterface()
         if let app = NSWorkspace.shared.frontmostApplication {
             frontmostBrowser = Self.browserKind(of: app)
-            exposeAccessibility(of: app); observe(app)
+            if !isExcluded(app) { exposeAccessibility(of: app); observe(app) }
         }
         // Scrolling and zooming move the text without any Accessibility notification: hide the marks at once
         // and lay them out again when the page settles.
@@ -157,6 +199,7 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     func stop() {
         pollTimer?.invalidate(); pollTimer = nil
         permissionTimer?.invalidate(); permissionTimer = nil
+        pauseTimer?.invalidate(); pauseTimer = nil; pausedUntil = nil
         if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: false) }
         if let clickTap { CGEvent.tapEnable(tap: clickTap, enable: false) }
         scrollWork?.cancel(); scrollWork = nil
@@ -165,13 +208,59 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         stopObserving()
         if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
         scrollMonitor = nil
-        card.dismiss()
+        closeCard()
         rewritePanel.close()
         translatePanel.close()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         releaseEnhancedUserInterface()
         reset()
         report("Simple is paused in other apps.")
+    }
+
+    /// Stops checking other apps and starts again an hour later.
+    @objc private func pauseForAnHour() {
+        stop()
+        let until = Date().addingTimeInterval(3_600)
+        pausedUntil = until
+        pauseTimer = Timer.scheduledTimer(withTimeInterval: 3_600, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.start() }
+        }
+        report("Simple is paused in other apps until \(until.formatted(date: .omitted, time: .shortened)).")
+    }
+
+    // MARK: Apps to leave alone
+
+    private var frontmostBundleID: String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+
+    private func isExcluded(_ app: NSRunningApplication?) -> Bool {
+        app?.bundleIdentifier.map(preferences.excludedApps.contains) ?? false
+    }
+
+    /// Stops or resumes checking in one app. An excluded app is not read or observed at all.
+    func setExcluded(_ excluded: Bool, app bundleID: String) {
+        preferences.setExcluded(excluded, app: bundleID)
+        guard isRunning else { return }
+        if excluded {
+            for (pid, app) in enhancedApps where app.bundleIdentifier == bundleID { releaseEnhancedUserInterface(pid: pid) }
+            if frontmostBundleID == bundleID { stopObserving(); reset() }
+        } else if let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == bundleID {
+            exposeAccessibility(of: app); observe(app); scheduleCheck()
+        }
+    }
+
+    @objc private func toggleExcluded(_ sender: NSMenuItem) {
+        guard let bundleID = sender.representedObject as? String else { return }
+        let excluded = preferences.excludedApps.contains(bundleID)
+        setExcluded(!excluded, app: bundleID)
+        let name = Self.appName(bundleID)
+        report(excluded ? "Simple checks \(name) again." : "Simple leaves \(name) alone. Turn it back on from the menu bar or in Settings.")
+    }
+
+    /// An app's name for people, or its bundle ID when it is not installed any more.
+    static func appName(_ bundleID: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+        let name = FileManager.default.displayName(atPath: url.path)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
     // MARK: Watching the focused field
@@ -189,8 +278,12 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
                 MainActor.assumeIsolated { self?.releaseEnhancedUserInterface(pid: pid) }
             }
         }
-        exposeAccessibility(of: app)
-        observe(app)
+        if isExcluded(app) {
+            stopObserving()
+        } else {
+            exposeAccessibility(of: app)
+            observe(app)
+        }
         scheduleCheck()
     }
 
@@ -253,7 +346,7 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     /// Retries the observer for the frontmost app when it is missing (a failed registration, a missed activation).
     private func observeFrontmostIfNeeded() {
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
-              app.processIdentifier != observedPID, observeRetryAt.map({ ContinuousClock.now >= $0 }) ?? true else { return }
+              !isExcluded(app), app.processIdentifier != observedPID, observeRetryAt.map({ ContinuousClock.now >= $0 }) ?? true else { return }
         observe(app)
     }
 
@@ -339,24 +432,15 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         }
     }
 
-    /// Records the time from the first unanswered change to the underlines being updated. Only for checks that read new
+    /// Logs the time from the first unanswered change to the underlines being updated (AX read + check + bounds +
+    /// overlay; notification delivery and the display frame come on top). Only for checks that read new
     /// text, so caret and window moves (no re-check) don't flatter the figures.
     private func recordLatency() {
         guard let reported = changeReportedAt else { return }
         changeReportedAt = nil
         let elapsed = ContinuousClock.now - reported
         let ms = Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15
-        recentLatencies.append(ms)
-        if recentLatencies.count > 200 { recentLatencies.removeFirst(recentLatencies.count - 200) }
         Self.log.debug("change to underline: \(ms, format: .fixed(precision: 1)) ms")
-    }
-
-    /// "Last change → underline: 9 ms (median 8, p95 14 over 120)", or nil before any change was measured.
-    var latencySummary: String? {
-        guard let last = recentLatencies.last else { return nil }
-        let sorted = recentLatencies.sorted()
-        let median = sorted[sorted.count / 2], p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
-        return String(format: "Last change → underline: %.0f ms (median %.0f, p95 %.0f over %d)", last, median, p95, sorted.count)
     }
 
     private func exposeAccessibility(of app: NSRunningApplication) {
@@ -468,8 +552,11 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     }
 
     private func poll() {
+        // Read before anything else: an excluded app is never asked for its text.
+        guard !isExcluded(NSWorkspace.shared.frontmostApplication) else { reset(); changeReportedAt = nil; return }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier != getpid(),
               let focused = focusedTextElement(), let value = fieldText(of: focused), !value.isEmpty else {
+            if isRemakingField { return }
             reset(); changeReportedAt = nil; observeFrontmostIfNeeded(); noticeCanvasEditor(); return
         }
         // A long field is checked a window at a time around the caret; moving the caret out of it checks the next.
@@ -489,10 +576,14 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
 
         // UTF-16 comparison: canonically equivalent text ("é" vs "e\u{301}") still has different offsets.
         if element == nil || !CFEqual(element, focused) || !value.utf16.elementsEqual(text.utf16) || needsReanalysis {
+            // Some web editors make their field anew when they take a fix.
+            let remade = pendingFix.map { !CFEqual($0.element, focused) && fixReached(focused, value: value, $0) } ?? false
             if languageField == nil || !CFEqual(languageField, focused) {
-                language.reset()
+                if !remade { language.reset() }
                 languageField = focused
             }
+            let sameField = remade || (element.map { CFEqual($0, focused) } ?? false)
+            let previous = (text: text, language: language.current)
             element = focused
             text = value
             needsReanalysis = false
@@ -500,13 +591,42 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
             checkedWindow = window.length < length ? window : nil
             let slice = (value as NSString).substring(with: window)
             let code = language.update(with: slice)
-            suggestions = MacWritingEngine.analyze(slice, language: code).suggestions
-                .filter { !ignored.contains($0.ignoreKey) }
-                .map { $0.shifted(by: window.location) }
+            instant = MacWritingEngine.analyze(slice, language: code).suggestions.map { $0.shifted(by: window.location) }
+            model = sameField && code == previous.language ? SuggestionCarry.carried(model, from: previous.text, to: value) : []
+            combine()
             scheduleProofread(of: value, window: window, language: code)
             analysed = true
         }
         layoutMarks()
+        // The fix landed (or the user typed on): go on to the next suggestion.
+        if let fix = pendingFix {
+            if fixReached(focused, value: value, fix) {
+                pendingFix = nil
+                showNextCard(from: fix.suggestion.range.location)
+            } else if !CFEqual(fix.element, focused), fieldText(of: fix.element) != nil {
+                closeCard()   // the user went to another field: its text says nothing about the fix
+            }   // else the field is being made anew, or the fix is on its way: `fixTimeout` ends the wait
+        }
+    }
+
+    /// Whether the text of the focused field shows that `fix` was taken: it changed, or the field was made anew with
+    /// the fix in it.
+    private func fixReached(_ focused: AXUIElement, value: String, _ fix: PendingFix) -> Bool {
+        if CFEqual(fix.element, focused) { return !value.utf16.elementsEqual(fix.before.utf16) }
+        return value.utf16.elementsEqual(fix.after.utf16)
+            || (!value.utf16.elementsEqual(fix.before.utf16) && fieldText(of: fix.element) == nil)
+    }
+
+    /// Whether the app that is taking a fix is in front without a focused field, as while a web editor makes its
+    /// field anew.
+    private var isRemakingField: Bool {
+        guard let fix = pendingFix, focusedTextElement() == nil else { return false }
+        var pid: pid_t = 0
+        return AXUIElementGetPid(fix.element, &pid) == .success && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
+    private func combine() {
+        suggestions = WritingEngine.merge(instant, model).filter { !ignored.contains($0.ignoreKey) }
     }
 
     /// The part of a field to check: all of it up to `WritingEngine.maxLength`, otherwise about `size` code units
@@ -644,8 +764,10 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
             guard !Task.isCancelled else { return }
             let found = await AIWriter.proofread(slice, language: language)
             guard let self, !Task.isCancelled, self.text == value else { return }
-            let shifted = found.filter { !self.ignored.contains($0.ignoreKey) }.map { $0.shifted(by: window.location) }
-            self.suggestions = WritingEngine.merge(self.suggestions, shifted)
+            // The answer replaces the carried findings, but not the one being read on the card.
+            let onCard = self.model.filter { SuggestionCardPanel.key(for: $0) == self.card.suggestionKey }
+            self.model = WritingEngine.merge(onCard, found.map { $0.shifted(by: window.location) })
+            self.combine()
             self.layoutMarks()
         }
     }
@@ -662,11 +784,24 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         }
         // The card goes when its suggestion does (fixed, edited away or re-checked).
         // A re-check makes new suggestions with new ids; the same finding at the same place keeps the card.
-        if let shown = card.suggestionKey, !suggestions.contains(where: { SuggestionCardPanel.key(for: $0) == shown }) { card.dismiss() }
-        overlay.show(marks.map { (rect: toCocoa($0.rect), job: $0.suggestion.job) })
+        // While a fix is on its way the card waits for the next suggestion instead.
+        if let shown = card.suggestionKey, pendingFix == nil, !holdsCard,
+           !suggestions.contains(where: { SuggestionCardPanel.key(for: $0) == shown }) { followCard() }
+        showOverlay()
         statusItem.button?.title = suggestions.isEmpty ? "" : " \(suggestions.count)"
         statusItem.button?.setAccessibilityValue(suggestions.isEmpty ? "No suggestions" : "\(suggestions.count) suggestions")
-        if let frame { fieldButton.show(at: toCocoa(frame), issues: suggestions.count) } else { fieldButton.orderOut(nil) }
+        if let frame {
+            fieldButton.show(at: toCocoa(frame), issues: suggestions.count,
+                             placement: frontmostBundleID.flatMap(preferences.buttonPlacement) ?? .standard)
+        } else { fieldButton.orderOut(nil) }
+        refreshCard()
+        updateShortcuts()
+    }
+
+    /// Draws the underlines; the suggestion on the card stands out.
+    private func showOverlay() {
+        let shown = card.suggestionKey
+        overlay.show(marks.map { (rect: toCocoa($0.rect), job: $0.suggestion.job, active: SuggestionCardPanel.key(for: $0.suggestion) == shown) })
     }
 
     /// The page scrolled or zoomed: marks would point at the wrong words until the next layout, so hide them now
@@ -675,7 +810,7 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         guard isRunning, !marks.isEmpty || card.isVisible else { return }
         overlay.orderOut(nil)
         marks = []          // hidden underlines must not catch clicks
-        card.dismiss()
+        if pendingFix == nil, waitingFix == nil { closeCard() }   // a fix on its way still has to go on to the next suggestion, or fail
         scrollWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isRunning else { return }
@@ -687,22 +822,23 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
 
     private func reset() {
         proofreadTask?.cancel()
-        element = nil; text = ""; suggestions = []; marks = []; paragraphs = nil; markerFieldCache = nil
+        element = nil; text = ""; suggestions = []; instant = []; model = []; marks = []; paragraphs = nil; markerFieldCache = nil
         pendingCard?.cancel(); pendingCard = nil
         checkedWindow = nil
         fieldFrame = nil
-        card.dismiss()
+        closeCard()
         overlay.orderOut(nil)
         fieldButton.orderOut(nil)
         statusItem.button?.title = ""
         statusItem.button?.setAccessibilityValue(nil)
+        updateShortcuts()
     }
 
     // MARK: Right-click
 
     private func installRightClickTap() {
+        installClickTap()   // first: on a restart the right-click tap already exists and this returns early
         if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true); return }
-        installClickTap()
         let mask = CGEventMask(1 << CGEventType.rightMouseDown.rawValue) | CGEventMask(1 << CGEventType.rightMouseUp.rawValue)
         let context = Unmanaged.passUnretained(self).toOpaque()
         eventTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, userInfo in
@@ -751,8 +887,10 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     }
 
     /// Whether `location` (Accessibility coordinates) is on the open suggestion card; its own buttons handle it.
-    private func isOnCard(_ location: CGPoint) -> Bool {
-        card.isVisible && card.frame.contains(toCocoa(CGRect(origin: location, size: .zero)).origin)
+    private func isOnCard(_ location: CGPoint) -> Bool { isOn(card, location) }
+
+    private func isOn(_ panel: NSPanel, _ location: CGPoint) -> Bool {
+        panel.isVisible && panel.frame.contains(toCocoa(CGRect(origin: location, size: .zero)).origin)
     }
 
     /// Returns true when the event should be swallowed (only right-clicks that land on an underline).
@@ -763,8 +901,9 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         case .leftMouseDown:
             pendingCard?.cancel(); pendingCard = nil
             // A click on the card is the card's own (an underline may sit beneath it).
-            if isOnCard(location) { leftDown = nil; return false }
-            if card.isVisible { card.dismiss() }
+            // So is one on the field button, which closes an open card itself.
+            if isOnCard(location) || isOn(fieldButton, location) { leftDown = nil; return false }
+            closeCard()
             let hit = isRunning && clicks == 1 && !modified ? marks.first(where: { $0.rect.insetBy(dx: -2, dy: -4).contains(location) }) : nil
             leftDown = (location, hit?.suggestion, hit?.rect ?? .zero)
             return false
@@ -775,7 +914,8 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
             // A moment later, so a double-click (select the word) cancels it and the app sees its click first.
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.isRunning else { return }
-                self.showCard(for: suggestion, near: down.rect)
+                self.cardAtButton = false
+                self.showCard(for: suggestion)
             }
             pendingCard = work
             DispatchQueue.main.asyncAfter(deadline: .now() + min(NSEvent.doubleClickInterval, 0.4), execute: work)
@@ -785,7 +925,8 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
             return false
         case .rightMouseDown:
             if passNextRightClick { passNextRightClick = false; return false }
-            guard isRunning, !isOnCard(location) else { return false }
+            guard isRunning, !isOnCard(location), !isOn(fieldButton, location) else { return false }
+            if card.isVisible { DispatchQueue.main.async { [weak self] in self?.closeCard() } }
             if let selection = selection(under: location) {
                 swallowNextRightMouseUp = true
                 DispatchQueue.main.async { [weak self] in self?.showSelectionMenu(for: selection) }
@@ -834,7 +975,7 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "App"
         let native = menu.addItem(withTitle: "Show \(appName) Menu", action: #selector(showNativeMenu), keyEquivalent: "")
         native.target = self
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        popUp(menu)
     }
 
     @objc private func rewriteSelectionWithStyle() {
@@ -869,50 +1010,224 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         }
     }
 
-    /// Opens the card for `suggestion` under its word (`rect` in Accessibility coordinates).
-    private func showCard(for suggestion: WritingSuggestion, near rect: CGRect) {
+    // MARK: The card
+
+    /// Opens the card for `suggestion`: under its word, or by the field button when it was opened from there or the
+    /// word is not on screen.
+    private func showCard(for suggestion: WritingSuggestion, state: SuggestionCardState = .ready) {
         let key = SuggestionCardPanel.key(for: suggestion)
-        guard suggestions.contains(where: { SuggestionCardPanel.key(for: $0) == key }) else { return }
-        // The suggestions on screen in reading order, for "2 of 5" and the previous and next buttons.
-        let onScreen = marks.sorted { $0.suggestion.range.location < $1.suggestion.range.location }
-        let index = onScreen.firstIndex { SuggestionCardPanel.key(for: $0.suggestion) == key }
+        guard let index = suggestions.firstIndex(where: { SuggestionCardPanel.key(for: $0) == key }) else { return closeCard() }
+        let anchor: SuggestionCardPanel.Anchor
+        if !cardAtButton, let mark = marks.first(where: { SuggestionCardPanel.key(for: $0.suggestion) == key }) {
+            anchor = .word(toCocoa(mark.rect))
+        } else if fieldButton.isVisible {
+            anchor = .button(fieldButton.frame)
+        } else {
+            return closeCard()
+        }
         func neighbour(_ step: Int) -> (() -> Void)? {
-            guard let index, onScreen.indices.contains(index + step) else { return nil }
-            let target = SuggestionCardPanel.key(for: onScreen[index + step].suggestion)
-            // Looked up again on the click: the marks may have been laid out anew since the card opened.
-            return { [weak self] in
-                guard let self, let mark = self.marks.first(where: { SuggestionCardPanel.key(for: $0.suggestion) == target }) else { return }
-                self.showCard(for: mark.suggestion, near: mark.rect)
+            guard suggestions.indices.contains(index + step) else { return nil }
+            let target = suggestions[index + step]
+            return { [weak self] in self?.showCard(for: target) }
+        }
+        cardContent = (suggestion, text, element, suggestions.map(SuggestionCardPanel.key), anchor, state)
+        if state != .applying { waitingFix = nil }
+        card.show(suggestion, at: anchor, actions: SuggestionCardActions(
+            apply: { [weak self] in self?.applyFromCard(suggestion) },
+            ignore: { [weak self] in self?.advanceCard(from: suggestion) { $0.ignoreSuggestion(suggestion) } },
+            learn: { [weak self] in self?.advanceCard(from: suggestion) { $0.learn(suggestion) } },
+            rewrite: { [weak self] tone in self?.closeCard(); self?.rewriteSentence(of: suggestion, tone: tone) },
+            close: { [weak self] in self?.closeCard() },
+            previous: neighbour(-1),
+            next: neighbour(1),
+            more: { [weak self] in
+                let point = NSEvent.mouseLocation
+                // After the click is over: the menu runs its own event loop.
+                DispatchQueue.main.async { self?.closeCard(); self?.showFieldMenu(at: point) }
+            }
+        ), position: SuggestionCardPosition(jobs: suggestions.map(\.job), index: index), state: state)
+        showOverlay()
+        updateShortcuts()
+    }
+
+    private func closeCard() {
+        pendingFix = nil
+        waitingFix = nil
+        cardContent = nil
+        guard card.isVisible else { return }
+        card.dismiss()
+        showOverlay()
+        updateShortcuts()
+    }
+
+    /// All the shortcuts while the card is open, the one that opens it while there is something to show, else none.
+    @objc private func updateShortcuts() {
+        let wanted: Set<SuggestionShortcut> = if !isRunning { [] }
+            else if card.isVisible { Set(SuggestionShortcut.allCases) }
+            else if !suggestions.isEmpty, !marks.isEmpty || fieldButton.isVisible { [.accept] }
+            else { [] }
+        hotKeys.set(wanted, modifiers: preferences.shortcutModifiers)
+    }
+
+    /// The first press opens the first suggestion, under its word; from then on the keys work the card's buttons.
+    private func shortcutPressed(_ shortcut: SuggestionShortcut) {
+        guard isRunning else { return }
+        guard card.isVisible else {
+            guard shortcut == .accept, let first = suggestions.first else { return }
+            cardAtButton = false
+            return showCard(for: first)
+        }
+        guard let content = cardContent, content.state != .applying, let index = suggestions.firstIndex(where: {
+            SuggestionCardPanel.key(for: $0) == card.suggestionKey
+        }) else { return }
+        let suggestion = suggestions[index]
+        func show(_ step: Int) { if suggestions.indices.contains(index + step) { showCard(for: suggestions[index + step]) } }
+        switch shortcut {
+        case .previous: show(-1)
+        case .next: show(1)
+        case .ignore: advanceCard(from: suggestion) { $0.ignoreSuggestion(suggestion) }
+        case .accept:
+            // Without a fix there is nothing to accept: on to the next.
+            guard let replacement = suggestion.replacement else { return show(1) }
+            if case .failed = content.state, !replacement.isEmpty {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(replacement, forType: .string)
+                closeCard()
+            } else {
+                applyFromCard(suggestion)
             }
         }
-        card.show(suggestion, near: toCocoa(rect), actions: SuggestionCardActions(
-            apply: { [weak self] in self?.card.dismiss(); self?.apply(suggestion) },
-            ignore: { [weak self] in self?.card.dismiss(); self?.ignoreSuggestion(suggestion) },
-            learn: { [weak self] in self?.card.dismiss(); self?.learn(suggestion) },
-            rewrite: { [weak self] tone in self?.card.dismiss(); self?.rewriteSentence(of: suggestion, tone: tone) },
-            close: { [weak self] in self?.card.dismiss() },
-            previous: neighbour(-1),
-            next: neighbour(1)
-        ), position: index.map { SuggestionCardPosition(jobs: onScreen.map(\.suggestion.job), index: $0) })
+    }
+
+    /// The suggestion on the card is no longer where it was. The card goes along when the text before it changed, goes
+    /// on to the next one while a fix is still settling, and closes otherwise.
+    private func followCard() {
+        guard let content = cardContent, let element, content.element.map({ CFEqual($0, element) }) == true else { return closeCard() }
+        if let moved = SuggestionCarry.moved(content.suggestion, in: suggestions, from: content.text, to: text) {
+            showCard(for: moved, state: content.state)
+        } else if verifications > 0 {
+            showNextCard(from: content.suggestion.range.location)
+        } else {
+            closeCard()
+        }
+    }
+
+    /// Redraws the open card when the list behind "2 of 5" changed or its word or the button moved.
+    private func refreshCard() {
+        guard card.isVisible, pendingFix == nil, !holdsCard, let content = cardContent, let shown = card.suggestionKey,
+              let suggestion = suggestions.first(where: { SuggestionCardPanel.key(for: $0) == shown }) else { return }
+        let moved = switch content.anchor {
+        case .word(let rect): marks.first { SuggestionCardPanel.key(for: $0.suggestion) == shown }.map { toCocoa($0.rect) != rect } ?? true
+        case .button(let rect): fieldButton.frame != rect
+        }
+        if moved || content.keys != suggestions.map(SuggestionCardPanel.key) { showCard(for: suggestion, state: content.state) }
+        else { cardContent?.text = text }
+    }
+
+    /// Shows the suggestion after the one at `location`, or closes the card when none are left.
+    private func showNextCard(from location: Int) {
+        guard card.isVisible else { return }
+        if let next = SuggestionCarry.next(in: suggestions, from: location) { showCard(for: next) } else { closeCard() }
+    }
+
+    /// Ignore and Add to Dictionary: `change` takes the suggestion away, and the card goes on to the next.
+    private func advanceCard(from suggestion: WritingSuggestion, _ change: (SystemWritingAssistant) -> Void) {
+        holdsCard = true
+        change(self)
+        holdsCard = false
+        showNextCard(from: suggestion.range.location)
+    }
+
+    /// Accept: sends the fix and keeps the card, waiting, until the text changes (see `poll`).
+    private func applyFromCard(_ suggestion: WritingSuggestion) {
+        guard pendingFix == nil, let element, let before = fieldText(of: element) else {
+            if pendingFix == nil { showCard(for: suggestion, state: .failed("Click into the text again, then choose the suggestion.")) }
+            return
+        }
+        // The fix before this one is still settling; writing now could collide with it.
+        if verifications > 0 {
+            showCard(for: suggestion, state: .applying)
+            waitingFix = (suggestion, element, before)
+            return
+        }
+        // The text changed since the last check: look again and go on from there.
+        guard NSMaxRange(suggestion.range) <= (before as NSString).length,
+              (before as NSString).substring(with: suggestion.range) == suggestion.original else {
+            return advanceCard(from: suggestion) { $0.needsReanalysis = true; $0.poll() }
+        }
+        let fix = PendingFix(suggestion: suggestion, element: element, before: before)
+        pendingFix = fix
+        showCard(for: suggestion, state: .applying)
+        apply(suggestion)
+        scheduleCheck()   // for apps that send no notification when their text changes
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fixTimeout) { [weak self] in
+            guard let self, self.pendingFix?.id == fix.id else { return }
+            self.fixFailed("This app did not take the change. Copy it and paste it over the words instead.")
+        }
+    }
+
+    /// A write is settled. Sends the fix that was waiting for it, if it is still the very one the user accepted: the
+    /// same field, and the same words rather than the same mistake elsewhere.
+    private func verificationEnded() {
+        verifications -= 1
+        guard verifications == 0, waitingFix != nil, isRunning else { return }
+        poll()   // the text as it settled; the card follows its suggestion there, or drops the wait
+        guard let waiting = waitingFix, card.isVisible, let suggestion = cardContent?.suggestion else { return }
+        waitingFix = nil
+        guard let element, CFEqual(element, waiting.element),
+              SuggestionCarry.carried([waiting.suggestion], from: waiting.text, to: text).first?.range == suggestion.range else {
+            return showCard(for: suggestion)
+        }
+        applyFromCard(suggestion)
+    }
+
+    /// Says on the card that its fix did not land; without a card, in Simple's window. `id` is the fix a late check
+    /// was about: by then the card may be on another.
+    private func fixFailed(_ message: String, id: UUID? = nil) {
+        report(message)
+        guard let fix = pendingFix, id == nil || fix.id == id else { return }
+        pendingFix = nil
+        showCard(for: fix.suggestion, state: .failed(message))
+    }
+
+    /// A click on the field button: the first suggestion, or the menu when there is none. A second click closes.
+    private func fieldButtonClicked() {
+        if card.isVisible { return closeCard() }
+        guard let first = suggestions.first else { return showFieldMenuAtButton() }
+        cardAtButton = true
+        showCard(for: first)
+    }
+
+    /// Menus over other apps follow macOS, not the look chosen for Simple's own windows: a light menu over a dark
+    /// app is grey on grey.
+    private func popUp(_ menu: NSMenu, at point: NSPoint = NSEvent.mouseLocation) {
+        menu.appearance = Self.systemAppearance
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
+    static var systemAppearance: NSAppearance? {
+        NSAppearance(named: UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? .darkAqua : .aqua)
     }
 
     private func showMenu(for suggestion: WritingSuggestion) {
         let menu = NSMenu()
         menu.autoenablesItems = false
         addItems(for: suggestion, to: menu)
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        popUp(menu)
     }
 
     private func addItems(for suggestion: WritingSuggestion, to menu: NSMenu) {
-        let header = menu.addItem(withTitle: "\(suggestion.job.title): \(suggestion.title)", action: nil, keyEquivalent: "")
+        let header = menu.addItem(withTitle: "\(suggestion.job.title): \(suggestion.displayTitle)", action: nil, keyEquivalent: "")
         header.isEnabled = false
         header.image = JobMark.image(suggestion.job)
-        let detail = menu.addItem(withTitle: suggestion.explanation, action: nil, keyEquivalent: "")
-        detail.isEnabled = false
+        if let explanation = suggestion.displayExplanation {
+            let detail = menu.addItem(withTitle: explanation, action: nil, keyEquivalent: "")
+            detail.isEnabled = false
+        }
         menu.addItem(.separator())
         if let replacement = suggestion.replacement {
-            addItem("Replace with “\(replacement.isEmpty ? "(remove)" : replacement)”", #selector(replace(_:)), suggestion, to: menu)
-            addItem("Copy Suggestion", #selector(copySuggestion(_:)), suggestion, to: menu)
+            addItem(replacement.isEmpty ? "Remove “\(suggestion.original)”" : "Replace with “\(replacement)”", #selector(replace(_:)), suggestion, to: menu)
+            if !replacement.isEmpty { addItem("Copy Suggestion", #selector(copySuggestion(_:)), suggestion, to: menu) }
         }
         menu.addItem(toneMenu("Rewrite Sentence", #selector(rewriteSentence(_:)), suggestion))
         menu.addItem(.separator())
@@ -950,7 +1265,9 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         let status: String
         if isWaitingForAccessibility { status = "Waiting for Accessibility permission…" }
+        else if let pausedUntil { status = "Paused until \(pausedUntil.formatted(date: .omitted, time: .shortened))" }
         else if !isRunning { status = "Paused in other apps" }
+        else if isExcluded(NSWorkspace.shared.frontmostApplication) { status = "Not checking this app" }
         else if element == nil { status = "Watching for a text field…" }
         else { status = "\(suggestions.count) suggestion\(suggestions.count == 1 ? "" : "s") in this field" }
         let state = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
@@ -959,15 +1276,14 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
             let note = menu.addItem(withTitle: "Turn on Apple Intelligence for AI grammar and rewrites", action: nil, keyEquivalent: "")
             note.isEnabled = false
         }
-        if isRunning, let latency = latencySummary {
-            let item = menu.addItem(withTitle: latency, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-        }
         if isRunning, element != nil {
             menu.addItem(.separator())
+            addSuggestionSubmenus(suggestions, to: menu)
+            if !suggestions.isEmpty { menu.addItem(.separator()) }
             addFieldItems(to: menu)
         }
         menu.addItem(.separator())
+        if isRunning { addAppItems(to: menu) }
         let toggleTitle = isWaitingForAccessibility ? "Stop Waiting for Accessibility" : (isRunning ? "Pause in Other Apps" : "Check in Other Apps")
         let toggle = menu.addItem(withTitle: toggleTitle, action: #selector(toggleEverywhereMode), keyEquivalent: "")
         toggle.target = self
@@ -983,10 +1299,30 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         quit.target = NSApp
     }
 
-    /// Suggestions for the focused field plus rewrite actions; shared by the floating field button and the menu-bar icon.
+    /// Leave this app alone, pause for an hour, put the field button back; shared by the field button and the menu-bar icon.
+    private func addAppItems(to menu: NSMenu) {
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(), let bundleID = app.bundleIdentifier {
+            let name = app.localizedName ?? "This App"
+            let title = isExcluded(app) ? "Check in \(name) Again" : "Don't Check in \(name)"
+            let exclude = menu.addItem(withTitle: title, action: #selector(toggleExcluded(_:)), keyEquivalent: "")
+            exclude.target = self; exclude.representedObject = bundleID
+            if preferences.buttonPlacement(app: bundleID) != nil {
+                let reset = menu.addItem(withTitle: "Reset Button Position", action: #selector(resetButtonPosition), keyEquivalent: "")
+                reset.target = self
+            }
+        }
+        let pause = menu.addItem(withTitle: "Pause for 1 Hour", action: #selector(pauseForAnHour), keyEquivalent: "")
+        pause.target = self
+    }
+
+    @objc private func resetButtonPosition() {
+        guard let app = frontmostBundleID else { return }
+        preferences.setButtonPlacement(nil, app: app)
+        layoutMarks()
+    }
+
+    /// The field's language, rewrite and translate; shared by the field button and the menu-bar icon.
     private func addFieldItems(to menu: NSMenu) {
-        addSuggestionSubmenus(suggestions, to: menu)
-        if !suggestions.isEmpty { menu.addItem(.separator()) }
         menu.addItem(language.menuItem(target: self, action: #selector(chooseLanguage(_:))))
         menu.addItem(.separator())
         if let element, let selection = selectedRange(of: element), selection.length > 0 {
@@ -1006,7 +1342,7 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
 
     private func addSuggestionSubmenus(_ suggestions: [WritingSuggestion], to menu: NSMenu) {
         for suggestion in suggestions.prefix(15) {
-            let item = NSMenuItem(title: "\(suggestion.original.prefix(40)): \(suggestion.title)", action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: Self.menuTitle(suggestion), action: nil, keyEquivalent: "")
             item.image = JobMark.image(suggestion.job)
             let submenu = NSMenu()
             submenu.autoenablesItems = false
@@ -1016,15 +1352,38 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         }
     }
 
-    private func showFieldMenu() {
+    /// "teh → the", or the words and what is wrong with them when there is no fix.
+    static func menuTitle(_ suggestion: WritingSuggestion) -> String {
+        let original = suggestion.original.prefix(40)
+        return switch suggestion.replacement {
+        case nil: "\(original): \(suggestion.displayTitle)"
+        case ""?: "Remove “\(original)”"
+        case let fix?: "\(original) → \(fix.prefix(40))"
+        }
+    }
+
+    /// Under the button, so the menu does not cover it.
+    private func showFieldMenuAtButton() {
+        closeCard()
+        showFieldMenu(at: NSPoint(x: fieldButton.frame.minX, y: fieldButton.frame.minY - 4))
+    }
+
+    /// Everything but the suggestions, which are on the card.
+    private func showFieldMenu(at point: NSPoint) {
         guard element != nil else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let header = menu.addItem(withTitle: suggestions.isEmpty ? "No issues found" : "\(suggestions.count) suggestion\(suggestions.count == 1 ? "" : "s")", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(.separator())
+        if suggestions.isEmpty {
+            let header = menu.addItem(withTitle: "No suggestions", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(.separator())
+        }
         addFieldItems(to: menu)
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        menu.addItem(.separator())
+        addAppItems(to: menu)
+        let settings = menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "")
+        settings.target = self
+        popUp(menu, at: point)
     }
 
     @objc func toggleEverywhereMode() {
@@ -1067,7 +1426,7 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
 
     private func ignoreSuggestion(_ suggestion: WritingSuggestion) {
         ignored.insert(suggestion.ignoreKey)
-        suggestions.removeAll { $0.ignoreKey == suggestion.ignoreKey }
+        combine()
         layoutMarks()
     }
 
@@ -1079,7 +1438,9 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     private func learn(_ suggestion: WritingSuggestion) {
         NSSpellChecker.shared.learnWord(suggestion.original)
         if let harper = Harper.shared { DispatchQueue.global(qos: .utility).async { harper.addToDictionary(suggestion.original) } }
-        suggestions.removeAll { $0.isSpelling && $0.original == suggestion.original }
+        instant.removeAll { $0.isSpelling && $0.original == suggestion.original }
+        model.removeAll { $0.isSpelling && $0.original == suggestion.original }
+        combine()
         layoutMarks()
     }
 
@@ -1152,11 +1513,11 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         guard let current = fieldText(of: element), NSMaxRange(range) <= (current as NSString).length,
               (current as NSString).substring(with: range) == expected else {
             Self.replaceLog.notice("replace: the text at the range no longer matches; skipped")
-            report("The text changed, so that suggestion was skipped.")
+            fixFailed("The text changed, so that suggestion was skipped.")
             return
         }
         guard select(range, expected: expected, in: element) else {
-            report("This app did not let Simple select the word. Use Copy Suggestion instead.")
+            fixFailed("This app did not let Simple select the words. Copy the fix and paste it over them instead.")
             return
         }
         let set = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef)
@@ -1168,36 +1529,53 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
         // Some apps (notably Electron) report success without changing anything, and some web editors (React,
         // ProseMirror, Lexical) take the change and then put their own model back. Check twice; paste only when
         // the text is exactly as it was before, so the fix can never land twice.
-        verifyReplacement(in: element, range: range, expected: expected, replacement: replacement, before: current, checks: 0, changed: false)
+        verifications += 1
+        verifyReplacement(in: element, range: range, expected: expected, replacement: replacement, before: current, checks: 0, changed: false,
+                          fix: pendingFix?.id ?? UUID())
     }
 
     /// Looks every 0.1 s for up to a second. A change that never comes (Electron) or that is put back (a web
     /// editor reverting to its own model) ends in a paste, but only once the text has been unchanged on two
     /// looks 0.3 s apart and the field still has focus, so a late change can't be doubled.
     private func verifyReplacement(in element: AXUIElement, range: NSRange, expected: String, replacement: String,
-                                   before: String, checks: Int, changed: Bool, sameSince: Int? = nil) {
+                                   before: String, checks: Int, changed: Bool, sameSince: Int? = nil, fix: UUID) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            guard let self, self.isRunning else { return }
-            let now = self.fieldText(of: element)
+            guard let self else { return }
+            guard self.isRunning else { return self.verificationEnded() }
+            // No text: the field is gone or was made anew. `poll` sees what became of the fix.
+            guard let now = self.fieldText(of: element) else { return self.verificationEnded() }
             let unchanged = now == before
             if !unchanged && !changed {
                 // It took. Keep watching a little in case the editor puts its text back.
                 return self.verifyReplacement(in: element, range: range, expected: expected, replacement: replacement,
-                                              before: before, checks: checks + 1, changed: true)
+                                              before: before, checks: checks + 1, changed: true, fix: fix)
             }
             let since = unchanged ? (sameSince ?? checks) : nil
             if unchanged, let since, checks - since >= 3 {
                 Self.replaceLog.notice("verify: no change after the write; pasting")
                 guard self.stillFocused(element), self.select(range, expected: expected, in: element) else {
-                    self.report("The app did not take the change. Use Copy Suggestion instead.")
-                    return
+                    self.fixFailed("This app did not take the change. Copy it and paste it over the words instead.", id: fix)
+                    return self.verificationEnded()
                 }
                 self.paste(replacement)
-                return
+                return self.awaitPaste(in: element, before: before)
             }
-            guard checks < 10, !(changed && !unchanged && checks >= 6) else { return }
+            guard checks < 10, !(changed && !unchanged && checks >= 6) else { return self.verificationEnded() }
             self.verifyReplacement(in: element, range: range, expected: expected, replacement: replacement,
-                                   before: before, checks: checks + 1, changed: changed, sameSince: since)
+                                   before: before, checks: checks + 1, changed: changed, sameSince: since, fix: fix)
+        }
+    }
+
+    /// A paste arrives when the app gets to it; until then nothing else may be selected or written. One that has not
+    /// come after 1.5 s drops the fix that was waiting, which the user can accept again.
+    private func awaitPaste(in element: AXUIElement, before: String, checks: Int = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            if self.isRunning, self.fieldText(of: element) == before {
+                guard checks >= 15 else { return self.awaitPaste(in: element, before: before, checks: checks + 1) }
+                if self.waitingFix != nil, let suggestion = self.cardContent?.suggestion { self.showCard(for: suggestion) }
+            }
+            self.verificationEnded()
         }
     }
 
@@ -1492,15 +1870,24 @@ final class SystemWritingAssistant: NSObject, NSMenuDelegate {
     private func report(_ message: String) { onStateChange?(message) }
 }
 
-/// The button pinned to the bottom-right corner of the field being edited (`FieldButtonView`). It never takes
-/// focus, so the other app keeps its cursor and selection while the menu is open.
+/// The round button by the field being edited (`FieldButtonView`): in the bottom-right corner until the user drags
+/// it elsewhere. It never takes focus, so the other app keeps its cursor and selection while the card or menu is open.
 private final class FieldButtonPanel: NSPanel {
-    private let onClick: () -> Void
-    private static let size: CGFloat = 26
-    private var shownIssues: Int?
+    var onClick: () -> Void = {}
+    /// Right-click or Control-click.
+    var onMenu: () -> Void = {}
+    var onDragStart: () -> Void = {}
+    /// Dropped after a drag, with its new place by the field.
+    var onMoved: (ButtonPlacement) -> Void = { _ in }
 
-    init(onClick: @escaping () -> Void) {
-        self.onClick = onClick
+    private static let size: CGFloat = 26
+    /// Movement below this is still a click.
+    private static let dragThreshold: CGFloat = 3
+    private var shownIssues: Int?
+    private var field = NSRect.zero
+    private var press: (mouse: NSPoint, origin: NSPoint, dragging: Bool)?
+
+    init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: Self.size, height: Self.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         isOpaque = false; backgroundColor = .clear; hasShadow = false
         level = .floating; collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -1511,19 +1898,58 @@ private final class FieldButtonPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     /// `field` is in AppKit screen coordinates.
-    func show(at field: NSRect, issues: Int) {
-        let visible = NSScreen.screens.first(where: { $0.frame.intersects(field) })?.visibleFrame ?? field
-        var origin = NSPoint(x: field.maxX - Self.size - 6, y: field.minY + 6)
-        origin.x = min(max(origin.x, visible.minX), visible.maxX - Self.size)
-        origin.y = min(max(origin.y, visible.minY), visible.maxY - Self.size)
-        setFrameOrigin(origin)
+    func show(at field: NSRect, issues: Int, placement: ButtonPlacement) {
+        self.field = field
+        // Over another app, the button looks like macOS does, whatever look Simple's windows have.
+        let system = SystemWritingAssistant.systemAppearance
+        if appearance?.name != system?.name { appearance = system }
         if shownIssues != issues {
             shownIssues = issues
             let host = FirstClickHostingView(rootView: FieldButtonView(issues: issues) { [weak self] in self?.onClick() })
             host.frame = NSRect(x: 0, y: 0, width: Self.size, height: Self.size)
             contentView = host
         }
+        // Checks go on while the user drags; they must not pull the button back.
+        if press?.dragging != true {
+            let screens = NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) }
+            setFrameOrigin(placement.origin(in: field, size: Self.size, screens: screens))
+        }
         orderFrontRegardless()
+    }
+
+    override func orderOut(_ sender: Any?) {
+        press = nil
+        super.orderOut(sender)
+    }
+
+    /// The mouse is handled here, so one press can be a click or a drag. The SwiftUI button inside still answers
+    /// VoiceOver.
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown where event.modifierFlags.contains(.control), .rightMouseDown:
+            press = nil
+            onMenu()
+        case .leftMouseDown:
+            press = (NSEvent.mouseLocation, frame.origin, false)
+        case .leftMouseDragged:
+            guard let press else { return }
+            let mouse = NSEvent.mouseLocation
+            let moved = NSPoint(x: mouse.x - press.mouse.x, y: mouse.y - press.mouse.y)
+            if !press.dragging {
+                guard hypot(moved.x, moved.y) >= Self.dragThreshold else { return }
+                self.press?.dragging = true
+                onDragStart()
+            }
+            setFrameOrigin(NSPoint(x: press.origin.x + moved.x, y: press.origin.y + moved.y))
+        case .leftMouseUp:
+            guard let press else { return }
+            self.press = nil
+            if press.dragging { onMoved(ButtonPlacement(button: frame, in: field)) } else { onClick() }
+        case .rightMouseUp, .rightMouseDragged:
+            break
+        default:
+            super.sendEvent(event)
+        }
     }
 }
 
@@ -1543,55 +1969,28 @@ private final class UnderlineOverlay: NSPanel {
         contentView = canvas
     }
 
-    func show(_ marks: [(rect: NSRect, job: Job)]) {
+    func show(_ marks: [(rect: NSRect, job: Job, active: Bool)]) {
         guard let first = marks.first else { orderOut(nil); return }
         let area = marks.dropFirst().reduce(first.rect) { $0.union($1.rect) }.insetBy(dx: -4, dy: -4)
         setFrame(area, display: false)
-        canvas.marks = marks.map { (NSRect(x: $0.rect.minX - area.minX, y: $0.rect.minY - area.minY, width: $0.rect.width, height: $0.rect.height), $0.job) }
+        canvas.marks = marks.map { (NSRect(x: $0.rect.minX - area.minX, y: $0.rect.minY - area.minY, width: $0.rect.width, height: $0.rect.height), $0.job, $0.active) }
         canvas.needsDisplay = true
         orderFrontRegardless()
     }
 }
 
 /// Each job has its own line, so colour is never the only cue: a wave for spelling (red), a solid line for
-/// grammar (blue), dots for style (green). A faint flat tint marks the words themselves.
+/// grammar (blue), dots for style (green). A faint flat tint marks the words themselves, a stronger one the words
+/// the card is about.
 private final class UnderlineView: NSView {
-    var marks: [(rect: NSRect, job: Job)] = []
+    var marks: [(rect: NSRect, job: Job, active: Bool)] = []
 
     override func draw(_ dirtyRect: NSRect) {
         for mark in marks {
             let color = mark.job.color
-            color.withAlphaComponent(0.10).setFill()
+            color.withAlphaComponent(mark.active ? 0.28 : 0.10).setFill()
             mark.rect.fill()
-            color.setStroke()
-            color.setFill()
-            let y = mark.rect.minY + 1.5
-            switch mark.job {
-            case .spelling:
-                let wave = NSBezierPath()
-                wave.lineWidth = 1.5
-                wave.move(to: NSPoint(x: mark.rect.minX, y: y))
-                var x = mark.rect.minX
-                var up = true
-                while x < mark.rect.maxX {
-                    let next = min(x + 3, mark.rect.maxX)
-                    wave.line(to: NSPoint(x: next, y: up ? y + 1.5 : y - 1))
-                    x = next; up.toggle()
-                }
-                wave.stroke()
-            case .grammar:
-                let line = NSBezierPath()
-                line.lineWidth = 2
-                line.move(to: NSPoint(x: mark.rect.minX, y: y))
-                line.line(to: NSPoint(x: mark.rect.maxX, y: y))
-                line.stroke()
-            case .style:
-                var x = mark.rect.minX + 1
-                while x < mark.rect.maxX {
-                    NSBezierPath(ovalIn: NSRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2)).fill()
-                    x += 4
-                }
-            }
+            JobUnderline.draw(mark.job, from: mark.rect.minX, to: mark.rect.maxX, y: mark.rect.minY + 1.5)
         }
     }
 }

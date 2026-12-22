@@ -111,6 +111,13 @@ public enum WritingEngine {
         }
     }
 
+    /// `output` with the spaces and line breaks that start and end `text`. The model's answer is trimmed, and a
+    /// selection's own must survive, or replacing it would join it to what follows.
+    public static func withEdges(of text: String, around output: String) -> String {
+        guard let first = text.firstIndex(where: { !$0.isWhitespace }), let last = text.lastIndex(where: { !$0.isWhitespace }) else { return output }
+        return text[..<first] + output + text[text.index(after: last)...]
+    }
+
     /// Range of the sentence containing `range`, without trailing whitespace.
     public static func sentenceRange(containing range: NSRange, in text: String) -> NSRange {
         let nsText = text as NSString

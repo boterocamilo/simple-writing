@@ -117,8 +117,11 @@ private final class TallWindow: NSWindow {
                                 original: "recieve", replacement: "receive", range: NSRange(location: 0, length: 7), isSpelling: true)
             : WritingSuggestion(kind: .clarity, title: "Wordy phrase", explanation: "Replace “in order to” with “to”.",
                                 original: "in order to", replacement: "to", range: NSRange(location: 0, length: 11))
-        let actions = SuggestionCardActions(apply: {}, ignore: {}, learn: {}, rewrite: { _ in }, close: {})
-        let host = NSHostingView(rootView: SuggestionCardView(suggestion: suggestion, actions: actions))
+        let first = kind == "spelling"
+        let actions = SuggestionCardActions(apply: {}, ignore: {}, learn: {}, rewrite: { _ in }, close: {},
+                                            previous: first ? nil : {}, next: {}, more: {})
+        let position = SuggestionCardPosition(jobs: [.spelling, .grammar, .style, .style], index: first ? 0 : 2)
+        let host = NSHostingView(rootView: SuggestionCardView(suggestion: suggestion, actions: actions, position: position))
         host.appearance = NSAppearance(named: .aqua)
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
@@ -134,6 +137,41 @@ private final class TallWindow: NSWindow {
         host.cacheDisplay(in: host.bounds, to: bitmap)
         // The card's corners are rounded by its own background shape (radius 12), so clip at 12 pt.
         try writeReadme(Self.framed(bitmap, width: 688, cornerPoints: 12, hairline: false), "simple-mac-card-\(kind).png")
+    }
+
+    /// The Rewrite and Translate cards over other apps, for a look beside the suggestion card, and the button.
+    @Test func floatingCards() async throws {
+        let rewrite = RewriteModel(original: "we need this asap", phase: .result("We would appreciate having this as soon as possible.", .professional))
+        try await renderCard(RewriteCardView(model: rewrite, accept: {}, copy: {}, close: {}), name: "mac-card-rewrite")
+        try await renderCard(FieldButtonView(issues: 3) {}, name: "mac-button-count")
+        try await renderCard(FieldButtonView(issues: 0) {}, name: "mac-button-clear")
+        let model = MacEditorModel()
+        model.refresh()
+        model.perform(.accept)
+        model.perform(.next)
+        try await renderCard(MainView(model: model, status: AppStatus(), sidebarHidden: true).frame(width: 1000, height: 640), name: "mac-write-keyboard")
+        let failed = WritingSuggestion(kind: .correctness, title: "Its Contraction (Harper)", explanation: "Replace “its” with “it's”.",
+                                       original: "its", replacement: "it's", range: NSRange(location: 0, length: 3))
+        try await renderCard(SuggestionCardView(suggestion: failed, actions: SuggestionCardActions(apply: {}, ignore: {}, learn: {}, rewrite: { _ in }, close: {}, more: {}),
+                                                state: .failed("This app did not take the change. Copy it and paste it over the words instead.")), name: "mac-card-failed")
+    }
+
+    private func renderCard(_ view: some View, name: String) async throws {
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .aqua)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: host.frame.size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        for _ in 0..<5 { try await Task.sleep(nanoseconds: 100_000_000) }
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try FileManager.default.createDirectory(at: Self.out, withIntermediateDirectories: true)
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: Self.out.appendingPathComponent("\(name).png"))
     }
 
     /// The Mac App Store listing: the store edition's layout (no Everywhere) at 1280×800 points, 2560×1600 pixels (an accepted Mac App Store size).

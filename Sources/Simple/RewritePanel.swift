@@ -60,9 +60,9 @@ struct RewriteCardView: View {
             case .askingForStyle, .rewriting:
                 Button("Cancel", action: close)
             case .result(_, let tone):
-                Button("Retry") { model.choose(tone) }
+                Button("Try Again") { model.choose(tone) }
                 Button("Copy", action: copy)
-                Button("Accept", action: accept).cardPrimary(Job.style.swiftUIColor)
+                Button("Replace", action: accept).cardPrimary()
             }
         }
     }

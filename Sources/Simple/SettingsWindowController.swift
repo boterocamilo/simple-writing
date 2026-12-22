@@ -8,7 +8,7 @@ import SimpleCore
 import SimpleTranslate
 
 /// Simple > Settings: a standard Mac settings window drawn in SwiftUI, in grouped sections with
-/// coloured icon tiles: Appearance, General, Everywhere, Apple Intelligence, Translation, About.
+/// coloured icon tiles: Appearance, General, Everywhere, Suggestions, Apple Intelligence, Translation, About.
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let model: SettingsModel
@@ -60,10 +60,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 final class SettingsModel {
     var launchAtLogin = LaunchAtLogin.isEnabled
     var hideFromDock = AppPreferences().hideFromDock
+    var shortcuts = AppPreferences().shortcutModifiers
     #if !SIMPLE_APP_STORE
     var everywhereOn = false
     var waitingForAccessibility = false
     var accessibilityAllowed = AXIsProcessTrusted()
+    /// The apps Simple leaves alone, by name.
+    var excludedApps: [(bundleID: String, name: String)] = []
     #endif
     var installed: [(pair: String, bytes: Int64)] = []
     var message: String?
@@ -93,6 +96,8 @@ final class SettingsModel {
         everywhereOn = assistant.isRunning || assistant.isWaitingForAccessibility
         waitingForAccessibility = assistant.isWaitingForAccessibility
         accessibilityAllowed = AXIsProcessTrusted()
+        excludedApps = AppPreferences().excludedApps.map { ($0, SystemWritingAssistant.appName($0)) }
+            .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
         #endif
         installed = translator.installed()
     }
@@ -114,6 +119,11 @@ final class SettingsModel {
         refresh()
     }
 
+    func checkAgain(_ bundleID: String) {
+        assistant.setExcluded(false, app: bundleID)
+        refresh()
+    }
+
     func openAccessibilitySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(url) }
     }
@@ -121,6 +131,12 @@ final class SettingsModel {
 
     func openAppleIntelligenceSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") { NSWorkspace.shared.open(url) }
+    }
+
+    func setShortcuts(_ modifiers: ShortcutModifiers) {
+        AppPreferences().shortcutModifiers = modifiers
+        shortcuts = modifiers
+        NotificationCenter.default.post(name: AppPreferences.shortcutsDidChange, object: nil)
     }
 
     /// Takes effect at once: the app delegate keeps the Dock icon in step with this choice.
@@ -177,8 +193,31 @@ struct SettingsView: View {
                         Text(model.waitingForAccessibility ? "Waiting for permission…" : "Permission required")
                     }
                 }
+                if model.excludedApps.isEmpty {
+                    Text("To leave an app alone, right-click the round button there and choose Don't Check.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(model.excludedApps, id: \.bundleID) { app in
+                        LabeledContent("Not checking \(app.name)") {
+                            Button("Check Again") { model.checkAgain(app.bundleID) }
+                                .accessibilityLabel("Check in \(app.name) again")
+                        }
+                    }
+                }
             }
             #endif
+
+            Section("Suggestions") {
+                Picker(selection: Binding(get: { model.shortcuts }, set: { model.setShortcuts($0) })) {
+                    ForEach(ShortcutModifiers.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    SettingsRowLabel("Keyboard Shortcuts", symbol: "keyboard", color: .systemBlue)
+                    if let accept = model.shortcuts.label(.accept) {
+                        Text("\(accept) opens the first suggestion, then accepts it. ↓ ignores it, ← and → move between them.")
+                    }
+                }
+            }
 
             Section("Apple Intelligence") {
                 LabeledContent {
@@ -220,7 +259,7 @@ struct SettingsView: View {
                     Text("Everything runs on this Mac. Only language downloads use the network, and Simple asks first.")
                         .multilineTextAlignment(.trailing)
                 } label: {
-                    SettingsRowLabel("Privacy", symbol: "lock.shield", color: .systemTeal)
+                    Label { Text("Privacy") } icon: { PrivacyMark(side: 20).frame(width: 24, height: 24) }
                 }
                 LabeledContent {
                     Button("Show") { model.openLicences?() }

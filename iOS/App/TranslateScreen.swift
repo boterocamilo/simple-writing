@@ -5,7 +5,7 @@ import SimpleTranslate
 
 /// The Translate tab, in the manner of Apple's Translate: a language bar with a swap button, the
 /// recent directions one tap away (Spanish → English, English → Spanish), a text card and a result
-/// card. Translation runs on this iPhone; a missing language asks before it downloads.
+/// card. Translation runs on the device; a missing language asks before it downloads.
 struct TranslateScreen: View {
     private let translator = SimpleTranslator.app
     /// "" means Detect Language.
@@ -121,7 +121,7 @@ struct TranslateScreen: View {
             }
         }
         .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: SimpleRadius.sheet))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: SimpleRadius.card))
     }
 
     @ViewBuilder private var inputButtons: some View {
@@ -139,8 +139,7 @@ struct TranslateScreen: View {
             ProgressView().accessibilityLabel("Translating")
         } else if text.contains(where: \.isLetter) {
             Button("Translate") { translate() }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(uiColor: .simpleAccent))
+                .buttonStyle(FilledButtonStyle(color: .simpleAccent))
         }
     }
 
@@ -156,18 +155,18 @@ struct TranslateScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: SimpleRadius.sheet))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: SimpleRadius.card))
     }
 
     @ViewBuilder private func resultButtons(_ flow: TranslationFlow) -> some View {
         switch flow.step {
         case .consent:
             Button("Download") { flow.download() }
-                .buttonStyle(.borderedProminent).tint(Color(uiColor: .simpleAccent))
-            Button("Not Now") { flow.cancel(); self.flow = nil }
+                .buttonStyle(FilledButtonStyle(color: .simpleAccent))
+            Button("Cancel") { flow.cancel(); self.flow = nil }
                 .buttonStyle(.bordered).tint(.primary)
         case .downloading, .translating:
-            Button("Stop") { flow.cancel() }
+            Button("Cancel") { flow.cancel() }
                 .buttonStyle(.bordered).tint(.primary)
         case .result(let translated):
             Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
@@ -181,7 +180,7 @@ struct TranslateScreen: View {
                 .buttonStyle(.bordered).tint(.primary)
         case .failed:
             Button("Try Again") { flow.start() }
-                .buttonStyle(.borderedProminent).tint(Color(uiColor: .simpleAccent))
+                .buttonStyle(FilledButtonStyle(color: .simpleAccent))
         case .idle, .chooseLanguage:
             EmptyView()
         }
@@ -193,7 +192,7 @@ struct TranslateScreen: View {
         guard text.contains(where: \.isLetter) else { return }
         editing = false
         flow?.cancel()
-        let next = TranslationFlow(original: text, translator: translator, device: "this iPhone", from: from, to: to)
+        let next = TranslationFlow(original: text, translator: translator, device: UIDevice.thisDevice, from: from, to: to)
         flow = next
         // The flow moves the target off the source ("Spanish → Spanish"); keep the choice in step.
         if next.target != to { toCode = next.target }

@@ -21,13 +21,16 @@ struct KeyboardSetupScreen: View {
                 }
             }
             Section("How it works") {
-                Label("Suggestions appear above the keys. Tap one to fix it. Press and hold one to ignore it.", systemImage: "text.badge.checkmark")
+                Label("The top fix appears above the keys. Tap it to accept it, or press and hold to ignore it.", systemImage: "text.badge.checkmark")
+                Label("Tap the number of issues to go through them one card at a time: swipe between cards, then Accept, Ignore or Accept All.", systemImage: "rectangle.stack")
                 Label("Tap ✦ to rewrite what you've typed in a different tone.", systemImage: "sparkles")
-                Label(AIWriter.isAvailable ? "Grammar, clarity and tone checks use Apple's on-device model." : "Turn on Apple Intelligence in Settings for grammar, tone and rewrite checks. Spelling and style checks work without it.",
+                Label(AIWriter.isAvailable ? "Grammar, clarity and tone checks use Apple's on-device model." : "Turn on Apple Intelligence in Settings for deeper clarity and tone checks and better rewrites. Spelling, grammar and style checks work without it.",
                       systemImage: AIWriter.isAvailable ? "apple.intelligence" : "exclamationmark.triangle")
             }
             Section {
-                Label("Simple does not ask for Full Access, so iOS blocks the keyboard from the network. What you type stays on this device.", systemImage: "lock.shield")
+                Label {
+                    Text("Simple does not ask for Full Access, so the system blocks the keyboard from the network. What you type stays on \(UIDevice.thisDevice).")
+                } icon: { PrivacyMark() }
             } header: {
                 Text("Privacy")
             }
